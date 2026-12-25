@@ -211,7 +211,7 @@ html[data-wx-motion="off"] .wx-shop-bought,html[data-wx-motion="off"] .wx-shop-b
 .wx-grid .wx-cover-open .art img{transform:scale(1);transition:transform 300ms cubic-bezier(.2,.72,.25,1)}
 @media(hover:hover){.wx-grid .wx-cover-open:hover .art img{transform:scale(1.065)}}
 .wx-grid .wx-cover-open:focus-visible{outline:2px solid #cc813e;outline-offset:3px}
-.wx-cover-dialog{position:fixed;inset:0;margin:0;width:100vw;height:100dvh;max-width:none;max-height:none;min-width:0;min-height:0;box-sizing:border-box;padding:20px;border:0;background:transparent;overflow:hidden;color:#f5e9d0;opacity:1;transition:background 300ms ease;z-index:30000}
+.wx-cover-dialog{touch-action:pan-y pinch-zoom;-webkit-tap-highlight-color:transparent;position:fixed;inset:0;margin:0;width:100vw;height:100dvh;max-width:none;max-height:none;min-width:0;min-height:0;box-sizing:border-box;padding:20px;border:0;background:transparent;overflow:hidden;color:#f5e9d0;opacity:1;transition:background 300ms ease;z-index:30000}
 .wx-cover-dialog[open]{display:grid;place-items:center}.wx-cover-dialog.is-open{opacity:1}.wx-cover-dialog::backdrop{background:rgba(5,11,17,0);transition:background 340ms ease}.wx-cover-dialog.is-open::backdrop{background:rgba(5,11,17,.91)}.wx-cover-dialog.is-fallback.is-open{background:rgba(5,11,17,.91)}
 .wx-cover-dialog .wx-cover-pane{position:relative;width:min(92vw,88dvh);max-width:100%;aspect-ratio:1;display:grid;place-items:center;overflow:hidden;isolation:isolate;background:#243b49;box-shadow:0 12px 56px #0008;transform:none;transform-origin:center;transition:transform 340ms cubic-bezier(.2,.73,.23,1),box-shadow 340ms ease;will-change:transform}
 .wx-cover-dialog.is-open .wx-cover-pane{transform:none}.wx-grid .wx-cover-open .art{opacity:1}.wx-grid .wx-cover-open.wx-cover-source-hidden .art{opacity:0}.wx-grid .wx-cover-open.wx-cover-source-fading .art{transition:opacity 700ms ease-in-out}.wx-grid .wx-cover-open.wx-cover-source-hidden .art img{transform:none!important;transition:none!important}.wx-cover-dialog .wx-cover-close{opacity:0;transition:opacity 200ms ease}.wx-cover-dialog.is-open .wx-cover-close{opacity:.63}.wx-cover-dialog.is-open .wx-cover-close:hover,.wx-cover-dialog.is-open .wx-cover-close:focus-visible{opacity:1}
@@ -1332,6 +1332,33 @@ function clearGallerySlide(){clearTimeout(pageTimer);pageTimer=null;outgoing?.re
 function dismiss(){if(!dialog.open||closing)return;closing=true;queuedDirection=0;clearGallerySlide();if(reduced()){finish();return}let current=artRect(sourceButton);const frame=dialog.getBoundingClientRect();if(current&&(current.top<frame.top||current.bottom>frame.top+frame.height||current.left<frame.left||current.right>frame.left+frame.width)){sourceButton?.scrollIntoView?.({block:'nearest',inline:'nearest',behavior:'instant'});current=artRect(sourceButton)}dialog.classList.remove('is-open');pane.style.transform=coverTransform(current&&current.width>0?current:sourceRect);closeTimer=setTimeout(finish,355)}
 function stepCover(direction){if(!dialog.open||closing||visibleTiles.length<2)return;if(pageTimer!==null){queuedDirection=direction;return}const animate=!reduced();if(animate){outgoing=currentLayer.cloneNode(true);outgoing.removeAttribute('id');for(const child of outgoing.querySelectorAll('[id]'))child.removeAttribute('id');outgoing.className='wx-cover-outgoing';outgoing.setAttribute('aria-hidden','true');pane.append(outgoing)}
  const oldSource=sourceButton;galleryIndex=(galleryIndex+direction+visibleTiles.length)%visibleTiles.length;const newSource=visibleTiles[galleryIndex];if(animate){fadingSources=[oldSource,newSource].filter(Boolean);for(const b of fadingSources){b.classList.add('wx-cover-source-fading');void b.offsetWidth}}oldSource?.classList.remove('wx-cover-source-hidden');sourceButton=newSource;sourceRect=artRect(sourceButton);sourceButton.classList.add('wx-cover-source-hidden');setCover(sourceButton);if(animate){pane.style.setProperty('--wx-cover-slide',direction>0?'34%':'-34%');void pane.offsetWidth;pane.classList.add('wx-cover-page-in');pageTimer=setTimeout(()=>{clearGallerySlide();const queued=queuedDirection;queuedDirection=0;if(queued)stepCover(queued)},720)}}
+// Touch navigation uses the same gallery transition as the arrow buttons.
+let coverSwipe=null,coverSwipeSuppressUntil=0;
+function coverSwipeDirection(dx,dy,width){
+ const threshold=Math.max(32,Math.min(68,width*.09));
+ return Math.abs(dx)>=threshold&&Math.abs(dx)>Math.abs(dy)*1.25?(dx<0?1:-1):0;
+}
+dialog.addEventListener('pointerdown',e=>{
+ if(e.pointerType!=='touch'||!dialog.open||closing)return;
+ if(e.isPrimary===false){coverSwipe=null;return}
+ coverSwipe=null;
+ if(e.target.closest?.('button'))return;
+ coverSwipe={id:e.pointerId,x:e.clientX,y:e.clientY};
+});
+dialog.addEventListener('pointerup',e=>{
+ if(!coverSwipe||e.pointerId!==coverSwipe.id)return;
+ const start=coverSwipe;coverSwipe=null;
+ const dx=e.clientX-start.x,dy=e.clientY-start.y;
+ if(Math.hypot(dx,dy)>10)coverSwipeSuppressUntil=performance.now()+450;
+ const direction=coverSwipeDirection(dx,dy,pane.getBoundingClientRect().width);
+ if(direction){e.preventDefault();stepCover(direction)}
+});
+dialog.addEventListener('pointercancel',e=>{if(coverSwipe?.id===e.pointerId)coverSwipe=null});
+dialog.addEventListener('close',()=>{coverSwipe=null;coverSwipeSuppressUntil=0});
+dialog.addEventListener('click',e=>{
+ // Swiping on the backdrop must never close the viewer as a synthetic tap.
+ if(e.target===dialog&&performance.now()<coverSwipeSuppressUntil){e.preventDefault();e.stopImmediatePropagation()}
+},true);
 image.addEventListener('error',()=>{image.hidden=true});tiles.forEach(b=>b.addEventListener('click',()=>openCover(b)));close.addEventListener('click',dismiss);prev.addEventListener('click',()=>stepCover(-1));next.addEventListener('click',()=>stepCover(1));dialog.addEventListener('click',e=>{if(e.target===dialog)dismiss()});dialog.addEventListener('cancel',e=>{e.preventDefault();dismiss()});dialog.addEventListener('wheel',e=>e.preventDefault(),{passive:false});dialog.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});dialog.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();dismiss()}else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();stepCover(e.key==='ArrowLeft'?-1:1)}else if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End'].includes(e.key))e.preventDefault()});
 
 })();</script>
