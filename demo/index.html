@@ -267,6 +267,17 @@ html[data-wx-motion="off"] .wx-shop-bought,html[data-wx-motion="off"] .wx-shop-b
 <script>
 window.wxPageScale=()=>parseFloat(getComputedStyle(document.body).zoom)||1;
 </script>
+<style id="wx-mobile-title-spacing">
+/* Touch devices: avoid touching glyphs in Cyrillic, even in landscape / desktop-site mode. */
+@media (hover:none), (pointer:coarse), (max-width:750px){
+ .wx-title{font-weight:800;letter-spacing:.015em;line-height:1.04}
+ .wx-title em{display:block;margin-left:0;letter-spacing:.025em;line-height:1.04}
+ @supports (font-size:1cqi){
+  .wx-hero-left{container-type:inline-size}
+  .wx-title{font-size:clamp(2rem,min(13.3vw,20cqi),7.5rem)}
+ }
+}
+</style>
 </head>
 <body id="top"><a class="wx-skip" href="#main">К содержанию</a>
 <header class="wx-header"><div class="wrap wx-nav"><a class="wx-wordmark" href="#" aria-label="EROVUK.RU, наверх"><svg class="wx-emblem" viewBox="0 0 40 44" aria-hidden="true"><path fill="currentColor" d="M0 3H28V11H9V16H22V23H9V28H28V36H0Z" transform="matrix(1 0 -0.3333333333 1 12 0)"/><path fill="#f3e7d0" d="M0 34H7V41H0Z" transform="matrix(1 0 -0.3333333333 1 43.3333333333 0)"/></svg><span>EROVUK[.]RU<b>WINTER STATION</b></span></a><nav aria-label="Навигация по сайту"><a href="#radio-console">Приёмник</a><a href="#music-content">Музыка</a><a href="#about-content">Обо мне</a><a href="#links-content">Ссылки</a></nav><a class="wx-headtg" href="https://t.me/Erovuk" target="_blank" rel="noopener noreferrer">Telegram</a></div></header>
