@@ -1,0 +1,21 @@
+{
+  "name": "masya-leaderboard-test",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-12-27",
+  "workers_dev": true,
+  "vars": {
+    "ALLOWED_ORIGINS": "https://erovuk.ru,https://www.erovuk.ru,https://erovuk.github.io,http://localhost:8080,http://127.0.0.1:8080"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "masya-leaderboard-test",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "ratelimits": [
+    { "name": "API_LIMIT", "namespace_id": "101", "simple": { "limit": 180, "period": 60 } },
+    { "name": "CREATE_LIMIT", "namespace_id": "102", "simple": { "limit": 8, "period": 60 } },
+    { "name": "PLAYER_LIMIT", "namespace_id": "103", "simple": { "limit": 24, "period": 60 } }
+  ]
+}

@@ -1,0 +1,31 @@
+.wx-ranking-button{min-height:34px;padding:4px 8px;border:1px solid #688089;background:transparent;color:#eadbb8;font:700 .78rem var(--wx-mono);cursor:pointer}
+.wx-ranking-button:hover,.wx-ranking-button:focus-visible{border-color:#ffcb90;color:#ffcb90}
+.wx-shop-actions{display:flex;gap:6px}
+@media (max-width:999px), (min-width:1000px) and (hover:hover) and (pointer:fine) and (max-width:1248.75px){
+  .wx-hero:has(.wx-shop-open){z-index:5}
+}
+.wx-ranking{box-sizing:border-box;width:min(34rem,calc(100% - 24px));max-height:min(82vh,42rem);margin:auto;padding:0;overflow:auto;overscroll-behavior:contain;border:1px solid #688089;background:#10252f;color:#d9e6e5;box-shadow:5px 5px #08151b;font:400 .9rem/1.45 var(--wx-sans)}
+.wx-ranking::backdrop{background:#08141ecc}
+.wx-ranking[open]{animation:wxRankingIn .23s ease-out both}
+@keyframes wxRankingIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.wx-ranking[open]{animation:none}}
+html[data-wx-motion="off"] .wx-ranking[open]{animation:none}
+.wx-ranking-inner{padding:clamp(12px,4vw,24px)}
+.wx-ranking .wx-shop-head{align-items:center;margin-bottom:12px}
+.wx-ranking p{margin:8px 0}
+.wx-ranking p:empty{display:none}
+.wx-ranking-summary{font:700 .83rem/1.45 var(--wx-mono);color:#ffd69e}
+.wx-ranking #wx-ranking-form{border-block:1px solid #435b66;padding:10px 0;margin-bottom:10px}
+.wx-ranking-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+.wx-ranking-controls label{flex:1 1 11rem;min-width:0}
+.wx-ranking input{display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:6px 8px;min-height:34px;background:#08151b;border:1px solid #688089;color:#d9e6e5;font:inherit;font-size:1rem}
+.wx-ranking table{width:100%;table-layout:fixed;border-collapse:collapse;font:400 .82rem/1.4 var(--wx-mono)}
+.wx-ranking th,.wx-ranking td{text-align:left;padding:7px 5px;border-bottom:1px solid #435b66;overflow-wrap:anywhere}
+.wx-ranking th:first-child{width:4.2em;white-space:nowrap}
+.wx-ranking th:last-child{width:38%;text-align:right}
+.wx-ranking td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.wx-ranking-medal-1{color:#ffd77c}
+.wx-ranking-medal-2{color:#d8e7f2}
+.wx-ranking-medal-3{color:#eca877}
+.wx-ranking tr.wx-ranking-self{background:#243c45;box-shadow:inset 3px 0 #ffcb90;font-weight:700}
+.wx-ranking tr.wx-ranking-self td:nth-child(2)::after{content:" (ты)";color:#ffcb90}
