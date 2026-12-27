@@ -5,7 +5,7 @@
   const api = (globalThis.MASYA_API_URL || (local ? 'http://127.0.0.1:8787' : '')).replace(/\/$/, '');
   const batchSize = 512;
   const maxPending = 40_000;
-  const offlineMessage = 'Нет соединения. Игра продолжает сохраняться на этом устройстве.';
+  const offlineMessage = 'Нет соединения.';
 
   function record(ranking, now, type, ...data) {
     if (!ranking) return;
@@ -40,15 +40,15 @@
   }
 
   const messages = {
-    nickname: 'Ник должен содержать 2–24 символа. Можно использовать кириллицу, латиницу, цифры, пробелы, точку, дефис и подчёркивание.',
-    nickname_reserved: 'Этот ник зарезервирован. Выбери другой.',
-    token: 'Профиль рейтинга недоступен. Возможно, тестовая база была сброшена.',
-    blocked: 'Этот профиль заблокирован в рейтинге.',
-    version: 'Очередь расходится с версией сервера. Мурчики сохранены в игре.',
-    unverified: 'Сервер пока не подтвердил часть прогресса. Мурчики сохранены в игре.',
-    rate_limit: 'Слишком много запросов. Попробуй через несколько секунд.',
+    nickname: 'Нужен ник из 2–24 символов. Допустимы кириллица, латиница, цифры, пробел, точка, дефис и подчёркивание.',
+    nickname_reserved: 'Выбери другой ник.',
+    token: 'Не удалось открыть профиль.',
+    blocked: 'Профиль заблокирован.',
+    version: 'Не удалось обновить результат.',
+    unverified: 'Результат не подтверждён.',
+    rate_limit: 'Попробуй через несколько секунд.',
   };
-  const errorText = error => messages[error.message] || 'Не удалось связаться с рейтингом. Можно продолжать играть.';
+  const errorText = error => messages[error.message] || 'Рейтинг недоступен.';
   const format = new Intl.NumberFormat('ru-RU');
 
   function mount({ transaction, readRanking, canSave }) {
@@ -73,7 +73,6 @@
       if (!ranking) input.value = '';
       if (ranking && input !== document.activeElement && !form.matches(':focus-within')) input.value = ranking.nickname;
       submit.textContent = ranking ? 'Сменить ник' : 'Участвовать';
-      find('migration').hidden = !!ranking;
     }
 
     async function sync({ keepalive = false } = {}) {
@@ -104,7 +103,7 @@
           ranking.version = version;
           return ranking.events.length;
         }, { background: true });
-        syncWarning = limited ? 'Часть слишком частых действий пропущена при проверке.' : '';
+        syncWarning = limited ? 'Часть быстрых действий не засчитана.' : '';
         if (pending && !keepalive) scheduleSync(2500);
       }).catch(error => {
         if (!keepalive && error.status === 429) scheduleSync(5000);
@@ -143,7 +142,7 @@
       }
       list.replaceChildren(rows);
       table.hidden = !data.players.length;
-      status.textContent = data.players.length ? '' : 'В рейтинге пока никто не участвует.';
+      status.textContent = data.players.length ? '' : 'Пока нет участников.';
       own.hidden = !me;
       own.textContent = me ? (
         (me.place === null ? 'Место скрыто' : 'Твоё место: ' + format.format(me.place)) +
@@ -154,7 +153,7 @@
     function refresh() {
       if (refreshTask) return refreshTask;
       if (!api) {
-        status.textContent = 'Для этой версии сайта ещё не подключён сервер рейтинга.';
+        status.textContent = 'Рейтинг недоступен.';
         form.hidden = true;
         return;
       }
@@ -184,7 +183,7 @@
         const me = ownResult.status === 'fulfilled' ? ownResult.value : null;
         render(publicResult.value, me);
         if (ownResult.status === 'rejected') problem ||= errorText(ownResult.reason);
-        if (!problem && profile?.overflow) problem = 'Очередь была переполнена. Часть игры осталась только в локальном сохранении.';
+        if (!problem && profile?.overflow) problem = 'Часть прогресса не попала в рейтинг.';
         syncStatus.textContent = problem || syncWarning;
         retry.hidden = !problem;
       })().catch(error => {
@@ -197,7 +196,7 @@
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (!navigator.locks || !canSave()) {
-        formStatus.textContent = 'Для участия нужен браузер с доступом к локальному сохранению и Web Locks.';
+        formStatus.textContent = 'В этом браузере участие недоступно.';
         return;
       }
       submit.disabled = true;
@@ -228,7 +227,7 @@
         if (refreshTask) await refreshTask;
         await refresh();
       } catch (error) {
-        formStatus.textContent = error.message === 'storage' ? 'Браузер не смог сохранить профиль рейтинга.' : errorText(error);
+        formStatus.textContent = error.message === 'storage' ? 'Не удалось сохранить профиль.' : errorText(error);
       } finally {
         submit.disabled = false;
       }
