@@ -1,0 +1,112 @@
+const numbers = new Intl.NumberFormat('ru-RU');
+const dates = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
+const statuses = { active: 'В рейтинге', hidden: 'Скрыт', blocked: 'Заблокирован' };
+const feedback = { hidden: 'Игрок скрыт из рейтинга.', active: 'Игрок возвращён в рейтинг.', unchanged: 'Статус игрока уже изменился.' };
+const escape = value => String(value).replace(/[&<>"']/g, char =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+
+export function page(content, signIn = false) {
+  return `<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Управление рейтингом Маси</title>
+  <link rel="stylesheet" href="/admin.css">
+</head>
+<body><main${signIn ? ' class="sign-in"' : ''}>${content}</main></body>
+</html>`;
+}
+
+export function loginPage(error = '') {
+  return page(`<h1>Управление рейтингом Маси</h1>
+    <form method="post" action="/login" class="login">
+      <label for="key">Ключ доступа</label>
+      <input id="key" name="key" type="password" maxlength="64" required autocomplete="current-password">
+      <button type="submit">Войти</button>
+    </form>
+    ${error ? '<p role="alert">' + escape(error) + '</p>' : ''}`, true);
+}
+
+function playerRow(player, queryString) {
+  const action = player.status === 'active' ? 'hide' : 'restore';
+  const label = action === 'hide' ? 'Скрыть' : 'Вернуть';
+  const button = player.status !== 'blocked' ? `
+    <form method="post" action="/players/${escape(player.id)}/${action}${escape(queryString)}">
+      <button class="${action}" type="submit" aria-label="${label} ${escape(player.nickname)}">${label}</button>
+    </form>` : '';
+  return `<tr>
+    <td><strong>${escape(player.nickname)}</strong><small>${escape(player.id)}</small></td>
+    <td class="numeric">${numbers.format(player.balance)}</td>
+    <td class="numeric">${numbers.format(player.total_earned)}</td>
+    <td class="numeric">${numbers.format(player.flags)}</td>
+    <td>${dates.format(player.last_seen_at)}</td>
+    <td>${escape(statuses[player.status] ?? '—')}</td><td>${button}</td>
+  </tr>`;
+}
+
+export function playersPage({ rows, query, number, notice, previous, next, queryString }) {
+  const message = Object.hasOwn(feedback, notice) ? feedback[notice] : '';
+  const table = rows.length ? `
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Список игроков">
+      <table>
+        <thead><tr>
+          <th scope="col">Игрок</th><th scope="col" class="numeric">Баланс</th><th scope="col" class="numeric">Заработано</th>
+          <th scope="col" class="numeric">Отметки за 7 дней</th><th scope="col">Был (UTC)</th><th scope="col">Статус</th><th scope="col">Действие</th>
+        </tr></thead>
+        <tbody>${rows.map(player => playerRow(player, queryString)).join('')}</tbody>
+      </table>
+    </div>` : `<p class="empty">${query ? 'Игроки не найдены.' : 'Пока нет игроков.'}</p>`;
+  return page(`<header><h1>Управление рейтингом Маси</h1>
+      <form method="post" action="/logout"><button type="submit" class="quiet">Выйти</button></form>
+    </header>
+    <form method="get" action="/" class="search">
+      <label for="q">Ник или ID игрока</label>
+      <div><input id="q" name="q" type="search" maxlength="64" value="${escape(query)}" autocomplete="off">
+      <button type="submit">Найти</button>${query ? '<a href="/">Сбросить</a>' : ''}</div>
+    </form>
+    ${message ? '<p role="status">' + escape(message) + '</p>' : ''}
+    ${table}
+    ${previous || next ? `<nav aria-label="Страницы списка">
+      ${previous ? `<a href="${escape(previous)}">Назад</a>` : ''}
+      <span>Страница ${number}</span>
+      ${next ? `<a href="${escape(next)}">Дальше</a>` : ''}
+    </nav>` : ''}`);
+}
+
+export const css = `
+:root{color-scheme:dark;font:16px/1.45 system-ui,sans-serif;background:#0b1720;color:#e3efef}
+*{box-sizing:border-box}
+body{margin:0}
+main{width:min(74rem,100%);margin:0 auto;padding:clamp(16px,4vw,36px)}
+main.sign-in{width:min(28rem,100%);margin-top:clamp(32px,14vh,120px)}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:clamp(1.35rem,4vw,2.1rem);margin:0 0 16px;color:#ffe1b3}
+header h1{margin:0}
+form{margin:0}
+.search{margin:22px 0 14px}
+label{display:block;color:#abc4cd;margin-bottom:5px;font-weight:600}
+.search div{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+input,button{font:inherit;border:1px solid #688089;border-radius:4px;padding:8px 11px;min-height:42px}
+input{background:#09151d;color:inherit;width:min(100%,24rem)}
+button{cursor:pointer;background:#ffda9d;color:#12242e;font-weight:700}
+button:hover{background:#ffedc8}
+.quiet,.restore{background:#182f3a;color:#e3efef}
+.quiet:hover,.restore:hover{background:#274452}
+.hide{background:#2c2426;color:#ffd2bd;border-color:#94675e}
+.hide:hover{background:#462e2b}
+a{color:#ffd69e;text-underline-offset:3px}
+:focus-visible{outline:2px solid #f8c779;outline-offset:3px}
+.login input{display:block;width:100%;margin-bottom:12px}
+.table-wrap{overflow-x:auto;background:#11252f;border:1px solid #425d69;border-radius:5px}
+table{width:100%;border-collapse:collapse;font-size:.88rem}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid #314a55;vertical-align:middle}
+thead{background:#182e39;color:#ffe2b7;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td small{display:block;color:#a6bec6;font:.7rem/1.4 ui-monospace,monospace;white-space:nowrap}
+.numeric{text-align:right;font-variant-numeric:tabular-nums}
+td button{font-size:.84rem;min-height:36px}
+nav{display:flex;align-items:center;gap:12px;margin:12px 0}
+[role=alert],[role=status]{color:#ffcca5}
+`;

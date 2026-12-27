@@ -1,0 +1,21 @@
+{
+  "name": "masya-leaderboard-admin",
+  "main": "src/admin.mjs",
+  "compatibility_date": "2026-12-27",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "ADMIN_ORIGIN": "https://masya-leaderboard-admin.masya-worker.workers.dev"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "masya-leaderboard",
+      "database_id": "2a19dad9-ce05-4a53-96a0-3bd7266ead5f",
+      "preview_database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "ratelimits": [
+    { "name": "LOGIN_LIMIT", "namespace_id": "301", "simple": { "limit": 10, "period": 60 } }
+  ]
+}
