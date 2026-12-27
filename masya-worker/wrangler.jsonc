@@ -18,5 +18,27 @@
     { "name": "API_LIMIT", "namespace_id": "101", "simple": { "limit": 180, "period": 60 } },
     { "name": "CREATE_LIMIT", "namespace_id": "102", "simple": { "limit": 8, "period": 60 } },
     { "name": "PLAYER_LIMIT", "namespace_id": "103", "simple": { "limit": 24, "period": 60 } }
-  ]
+  ],
+  "env": {
+    "production": {
+      "name": "masya-leaderboard",
+      "workers_dev": true,
+      "preview_urls": false,
+      "vars": {
+        "ALLOWED_ORIGINS": "https://erovuk.ru,https://www.erovuk.ru"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "masya-leaderboard",
+          "database_id": "2a19dad9-ce05-4a53-96a0-3bd7266ead5f"
+        }
+      ],
+      "ratelimits": [
+        { "name": "API_LIMIT", "namespace_id": "201", "simple": { "limit": 180, "period": 60 } },
+        { "name": "CREATE_LIMIT", "namespace_id": "202", "simple": { "limit": 8, "period": 60 } },
+        { "name": "PLAYER_LIMIT", "namespace_id": "203", "simple": { "limit": 24, "period": 60 } }
+      ]
+    }
+  }
 }

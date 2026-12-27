@@ -2,6 +2,15 @@
 
 Клиент встроен в существующий магазин на `/demo/` и работает на GitHub Pages. API разворачивается отдельно на Cloudflare Workers, данные находятся в D1. Корневой `index.html` и `CNAME` сайта оставлены как в исходной версии.
 
+## Рабочий рейтинг на erovuk.ru
+
+[Лавка Маси на erovuk.ru](https://erovuk.ru/demo/) использует отдельный [Worker на workers.dev](https://masya-leaderboard.masya-worker.workers.dev/api/health) с базой `masya-leaderboard`. Источник GitHub Pages остаётся в ветке `main`. Для следующих обновлений рабочего API используй окружение `production` из каталога `masya-worker`.
+
+```powershell
+npx wrangler@4 d1 migrations apply masya-leaderboard --remote --env production
+npx wrangler@4 deploy --env production
+```
+
 ## Тестовая версия с облачной D1
 
 Worker развёрнут по адресу [masya-leaderboard-test.masya-worker.workers.dev](https://masya-leaderboard-test.masya-worker.workers.dev/api/health). Чтобы открыть сайт с этим API, запусти из корня ветки тестовый сайт на отдельном порту.
@@ -53,7 +62,7 @@ Invoke-RestMethod https://masya-leaderboard-test.<поддомен>.workers.dev/
 4. Укажи URL из вывода `deploy` в `demo/masya-ranking-config.js`. Используй локальный сайт на порту 8081 или отдельный GitHub Pages проект без `CNAME` основного сайта. Настройки Pages репозитория `erovuk-website` для этого менять не нужно.
 5. Проверь из тестовой копии регистрацию, смену ника, покупку, начисления и повторный вход. Если клиент сообщает об ошибке, сначала проверь `/api/health`, затем точное совпадение origin в настройках Worker.
 
-После подтверждения владельца можно создать отдельно производственные Worker и D1, применить ту же миграцию, добавить URL производственного Worker в настройки клиента и выпустить изменения на действующем GitHub Pages. При переходе с тестовой D1 на производственную используй отдельный origin тестового сайта. Тестовые токены принадлежат тестовой базе. [Локальная разработка D1](https://developers.cloudflare.com/d1/best-practices/local-development/), [миграции D1](https://developers.cloudflare.com/d1/reference/migrations/).
+Профили тестовой версии принадлежат тестовой базе. Адреса тестового и рабочего сайтов хранят отдельные локальные сохранения. [Локальная разработка D1](https://developers.cloudflare.com/d1/best-practices/local-development/), [миграции D1](https://developers.cloudflare.com/d1/reference/migrations/).
 
 ### Подключение api.erovuk.ru позже
 
@@ -79,7 +88,7 @@ Worker пересчитывает клики, пассивный доход, р�
 
 `suspicious_progress` хранит UUID игрока, минуту и причину. Частые отклонения одного игрока ограничены одной записью в минуту. У публичного API нет доступа к хешам, секретам, журналу и JSON прогресса.
 
-Команды выполняются авторизованным владельцем в `masya-worker/`. Для тестовой D1 имя указано в примерах. Для локальной базы замени `--remote` на `--local`. В примерах `PLAYER_UUID` нужно заменить точным UUID из первой команды.
+Команды выполняются авторизованным владельцем в `masya-worker/`. Для рабочей D1 замени `masya-leaderboard-test` на `masya-leaderboard` и добавь `--env production`. Для локальной базы замени `--remote` на `--local`. В примерах `PLAYER_UUID` нужно заменить точным UUID из первой команды.
 
 ```powershell
 # Просмотр игроков и журнала
