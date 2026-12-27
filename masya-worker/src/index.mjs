@@ -21,6 +21,18 @@ function json(data, status = 200) {
   return Response.json(data, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 }
 
+function leaderboardCacheKey(request) {
+  return new Request(new URL('/api/leaderboard?schema=2', request.url));
+}
+
+async function invalidateLeaderboard(request) {
+  try {
+    await globalThis.caches?.default?.delete(leaderboardCacheKey(request));
+  } catch (error) {
+    console.error('Leaderboard cache could not be invalidated', error);
+  }
+}
+
 async function body(request) {
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') || '')) {
     throw new HttpError(415, 'content_type');
@@ -95,9 +107,10 @@ async function register(request, env, now) {
     ON CONFLICT(id) DO NOTHING
   `).bind(id, digest, name, imported.balance, imported.totalEarned, JSON.stringify(imported.state),
     version, now, version ? now - 2000 : now, now).run();
-  if (created.meta.changes) return json({
-    id, token: id + '.' + secret, nickname: name, serverTime: now, version,
-  }, 201);
+  if (created.meta.changes) {
+    await invalidateLeaderboard(request);
+    return json({ id, token: id + '.' + secret, nickname: name, serverTime: now, version }, 201);
+  }
 
   // The ticket ID can be claimed only once. The same browser may retry a lost response.
   const existing = await env.DB.prepare('SELECT nickname, created_at, save_version, status FROM players WHERE id = ? AND token_hash = ?')
@@ -172,6 +185,7 @@ async function rename(request, db, player, now) {
     }
     throw new HttpError(409, 'changed');
   }
+  await invalidateLeaderboard(request);
   return json({ ...view(player), nickname: name, nicknameNeedsChange: false });
 }
 
@@ -264,7 +278,7 @@ async function route(request, env, context) {
     }
     case 'GET /api/leaderboard': {
       const cache = globalThis.caches?.default;
-      const key = new Request(new URL('/api/leaderboard?schema=2', request.url));
+      const key = leaderboardCacheKey(request);
       const saved = await cache?.match(key);
       if (saved) return saved;
       const { results } = await env.DB.prepare(`

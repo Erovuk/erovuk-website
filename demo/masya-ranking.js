@@ -8,6 +8,17 @@
   const offlineMessage = 'Нет соединения.';
   const startGrace = 2000;
 
+  function randomNickname() {
+    const adjectives = ['Пушистый', 'Рыжий', 'Снежный', 'Тихий', 'Лунный', 'Шустрый', 'Звёздный', 'Добрый'];
+    const names = ['Мурчик', 'Пушок', 'Барс', 'Хвостик', 'Котёнок', 'Тигр', 'Снежок', 'Филин'];
+    const pick = list => list[Math.floor(Math.random() * list.length)];
+    return pick(adjectives) + ' ' + pick(names) + ' ' + (100 + Math.floor(Math.random() * 900));
+  }
+
+  function newDraft(now) {
+    return { events: [], serverTime: 0, clientTime: now, lastEvent: 0, lastLocal: now };
+  }
+
   function readDraft(raw) {
     const draft = raw?.rankingDraft;
     return draft && Array.isArray(draft.events) && Number.isFinite(draft.clientTime) ? draft : null;
@@ -63,7 +74,7 @@
   const errorText = error => error.detail || messages[error.message] || 'Рейтинг недоступен.';
   const format = new Intl.NumberFormat('ru-RU');
 
-  function mount({ transaction, readRanking, readPending, canSave }) {
+  function mount({ transaction, readRanking, readPending, readGuestNickname, canSave }) {
     const dialog = document.querySelector('#wx-ranking');
     const trigger = document.querySelector('#wx-ranking-open');
     const find = id => dialog.querySelector('#wx-ranking-' + id);
@@ -86,12 +97,15 @@
     let syncWarning = '';
     let skipHistory = false;
     let preparing;
+    let enrolling;
+    let retryEnrollmentAt = 0;
+    let editingNickname = false;
 
     function identity(ranking = readRanking()) {
-      if (!ranking) input.value = '';
-      if (ranking && input !== document.activeElement && !form.matches(':focus-within')) input.value = ranking.nickname;
+      if (!editingNickname && !form.matches(':focus-within')) input.value = ranking?.nickname || readGuestNickname() || '';
       submit.textContent = ranking ? 'Сменить ник' : skipHistory ? 'Участвовать без переноса' : 'Участвовать';
     }
+    input.addEventListener('input', () => { editingNickname = true; });
 
     function prepare() {
       if (preparing) return preparing;
@@ -99,7 +113,7 @@
       preparing = navigator.locks.request('masya-ranking-ticket', async () => {
         const sentAt = await transaction((state, _, now) => {
           if (state.ranking || state.rankingDraft?.ticket) return null;
-          state.rankingDraft ??= { events: [], serverTime: 0, clientTime: now, lastEvent: 0, lastLocal: now };
+          state.rankingDraft ??= newDraft(now);
           return now;
         }, { background: true });
         if (sentAt === null) return;
@@ -187,6 +201,7 @@
       button.setAttribute('aria-label', 'Пожаловаться на ник ' + entry.nickname);
       button.title = 'Пожаловаться на ник';
       button.addEventListener('click', async () => {
+        if (!window.confirm('Вы хотите пожаловаться на никнейм «' + entry.nickname + '»?')) return;
         reports.add(key);
         button.disabled = true;
         try {
@@ -209,7 +224,13 @@
       const rows = document.createDocumentFragment();
       const canReport = !!(me && profile);
       reportHead.hidden = !canReport;
-      for (const entry of data.players) {
+      let entries = data.players;
+      if (me?.place && me.place <= 100 && !entries.some(entry => entry.id === me.id)) {
+        entries = entries.map(entry => entry.place >= me.place ? { ...entry, place: entry.place + 1 } : entry);
+        entries.push(me);
+        entries = entries.filter(entry => entry.place <= 100).sort((a, b) => a.place - b.place);
+      }
+      for (const entry of entries) {
         const row = document.createElement('tr');
         if (entry.place <= 3) row.classList.add('wx-ranking-medal-' + entry.place);
         if (entry.id === me?.id) row.classList.add('wx-ranking-self');
@@ -224,8 +245,8 @@
         rows.append(row);
       }
       list.replaceChildren(rows);
-      table.hidden = !data.players.length;
-      status.textContent = data.players.length ? '' : 'Пока нет участников.';
+      table.hidden = !entries.length;
+      status.textContent = entries.length ? '' : 'Пока нет участников.';
       own.hidden = !me;
       nicknameReview.textContent = me?.nicknameNeedsChange ? 'Смени ник, чтобы снова появиться в рейтинге.' : '';
       own.textContent = me ? (
@@ -286,6 +307,87 @@
       return refreshTask;
     }
 
+    async function saveProfile(name, automatic = false) {
+      return navigator.locks.request('masya-ranking-profile', async () => {
+        const current = readRanking();
+        if (automatic && current) return false;
+        if (!current && !skipHistory) await prepare();
+        const history = !current && !skipHistory && readPending()?.ticket
+          ? await transaction((state, settle, now) => {
+            const draft = state.rankingDraft;
+            if (!draft?.ticket) return;
+            settle(now);
+            if (draft.events.length && now > draft.lastLocal) record(draft, now, 'p');
+            return { ticket: draft.ticket, claimKey: draft.claimKey, events: draft.events.slice(0, batchSize) };
+          }, { background: true })
+          : undefined;
+        if (automatic && !history) return false;
+        const result = await request(current ? 'players/me' : 'players', {
+          method: current ? 'PATCH' : 'POST',
+          token: current?.token,
+          data: { nickname: name, history },
+        });
+        await transaction((state, settle, now) => {
+          settle(now);
+          if (!state.ranking) {
+            const accepted = state.rankingDraft;
+            state.ranking = {
+              id: result.id, token: result.token, serverTime: result.serverTime, clientTime: now,
+              lastEvent: result.serverTime, lastLocal: now, version: 0, events: [],
+            };
+            if (history && accepted?.ticket === history.ticket) {
+              Object.assign(state.ranking, {
+                serverTime: accepted.serverTime, clientTime: accepted.clientTime,
+                lastEvent: accepted.lastEvent, lastLocal: accepted.lastLocal,
+                version: result.version, events: accepted.events.slice(result.version),
+                prejoinThrough: accepted.events.length,
+                overflow: accepted.overflow,
+              });
+            }
+            state.rankingDraft = null;
+            state.guestNickname = null;
+          }
+          state.ranking.nickname = result.nickname;
+        });
+        if (!canSave()) throw new ApiError(507, 'storage');
+        if (!automatic || !editingNickname) {
+          input.value = result.nickname;
+          editingNickname = false;
+        }
+        skipHistory = false;
+        identity();
+        return true;
+      });
+    }
+
+    function profileError(error) {
+      if (error.message === 'prejoin' || error.message === 'prejoin_claimed') {
+        skipHistory = true;
+        identity();
+      }
+      formStatus.textContent = error.message === 'storage' ? 'Не удалось сохранить профиль.' : errorText(error);
+    }
+
+    async function refreshAfterProfile() {
+      if (refreshTask) await refreshTask;
+      if (dialog.open) await refresh();
+      else scheduleSync(0);
+    }
+
+    function autoEnroll() {
+      if (enrolling || skipHistory || !api || !navigator.onLine || !navigator.locks ||
+          !canSave() || readRanking() || Date.now() < retryEnrollmentAt) return;
+      const name = readGuestNickname();
+      if (!name) return;
+      retryEnrollmentAt = Date.now() + 5000;
+      enrolling = saveProfile(name, true).then(created => {
+        if (!created) return;
+        formStatus.textContent = '';
+        return refreshAfterProfile();
+      }).catch(profileError).finally(() => { enrolling = null; });
+      return enrolling;
+    }
+
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (!navigator.locks || !canSave()) {
@@ -294,59 +396,12 @@
       }
       submit.disabled = true;
       formStatus.textContent = 'Сохраняем…';
-      const name = input.value;
       try {
-        await navigator.locks.request('masya-ranking-profile', async () => {
-          const current = readRanking();
-          if (!current && !skipHistory) await prepare();
-          const history = !current && !skipHistory && readPending()?.ticket
-            ? await transaction((state, settle, now) => {
-              const draft = state.rankingDraft;
-              if (!draft?.ticket) return;
-              settle(now);
-              if (draft.events.length && now > draft.lastLocal) record(draft, now, 'p');
-              return { ticket: draft.ticket, claimKey: draft.claimKey, events: draft.events.slice(0, batchSize) };
-            }, { background: true })
-            : undefined;
-          const result = await request(current ? 'players/me' : 'players', {
-            method: current ? 'PATCH' : 'POST',
-            token: current?.token,
-            data: { nickname: name, history },
-          });
-          await transaction((state, settle, now) => {
-            settle(now);
-            if (!state.ranking) {
-              const accepted = state.rankingDraft;
-              state.ranking = {
-                id: result.id, token: result.token, serverTime: result.serverTime, clientTime: now,
-                lastEvent: result.serverTime, lastLocal: now, version: 0, events: [],
-              };
-              if (history && accepted?.ticket === history.ticket) {
-                Object.assign(state.ranking, {
-                  serverTime: accepted.serverTime, clientTime: accepted.clientTime,
-                  lastEvent: accepted.lastEvent, lastLocal: accepted.lastLocal,
-                  version: result.version, events: accepted.events.slice(result.version),
-                  prejoinThrough: accepted.events.length,
-                  overflow: accepted.overflow,
-                });
-              }
-              state.rankingDraft = null;
-            }
-            state.ranking.nickname = result.nickname;
-          });
-          if (!canSave()) throw new ApiError(507, 'storage');
-          input.value = result.nickname;
-          skipHistory = false;
-        });
+        await saveProfile(input.value);
         formStatus.textContent = 'Ник сохранён.';
-        if (refreshTask) await refreshTask;
-        await refresh();
+        await refreshAfterProfile();
       } catch (error) {
-        if (error.message === 'prejoin' || error.message === 'prejoin_claimed') {
-          skipHistory = true;
-          identity();
-        }
-        formStatus.textContent = error.message === 'storage' ? 'Не удалось сохранить профиль.' : errorText(error);
+        profileError(error);
       } finally {
         submit.disabled = false;
       }
@@ -354,6 +409,7 @@
 
     trigger.addEventListener('click', () => {
       dialog.showModal();
+      autoEnroll();
       refresh();
     });
     find('close').addEventListener('click', () => dialog.close());
@@ -362,6 +418,7 @@
     retry.addEventListener('click', refresh);
     addEventListener('online', async () => {
       prepare();
+      autoEnroll();
       if (!dialog.open) {
         scheduleSync(0);
         return;
@@ -383,6 +440,7 @@
     setInterval(() => {
       if (!document.hidden && document.hasFocus()) {
         prepare();
+        autoEnroll();
         scheduleSync(0);
       }
     }, 30_000);
@@ -391,8 +449,9 @@
     }, 45_000);
 
     prepare();
-    return { purchase: () => scheduleSync(3200) };
+    autoEnroll();
+    return { purchase: () => scheduleSync(3200), afterPet: autoEnroll };
   }
 
-  globalThis.MasyaRanking = Object.freeze({ record, readDraft, mount });
+  globalThis.MasyaRanking = Object.freeze({ record, readDraft, newDraft, randomNickname, mount });
 })();
