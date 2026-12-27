@@ -4,13 +4,14 @@
   "compatibility_date": "2026-12-27",
   "workers_dev": true,
   "vars": {
-    "ALLOWED_ORIGINS": "https://erovuk.ru,https://www.erovuk.ru,https://erovuk.github.io,http://localhost:8080,http://127.0.0.1:8080"
+    "ALLOWED_ORIGINS": "https://erovuk.github.io,http://localhost:8080,http://127.0.0.1:8080,http://localhost:8081,http://127.0.0.1:8081"
   },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "masya-leaderboard-test",
-      "database_id": "00000000-0000-0000-0000-000000000000"
+      "database_id": "a2d67e68-3110-4924-8d3b-d54984356c16",
+      "preview_database_id": "00000000-0000-0000-0000-000000000000"
     }
   ],
   "ratelimits": [
