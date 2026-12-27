@@ -1,10 +1,10 @@
 # Глобальный рейтинг Маси
 
-Клиент встроен в существующий магазин на `/demo/` и работает на GitHub Pages. Главная страница ведёт к зимнему эфиру. API разворачивается отдельно на Cloudflare Workers, данные находятся в D1.
+Кликер и его магазин доступны на главной странице GitHub Pages. Старый адрес `/demo/` перенаправляет на главную. API разворачивается отдельно на Cloudflare Workers, данные находятся в D1.
 
 ## Рабочий рейтинг на erovuk.ru
 
-[Лавка Маси на erovuk.ru](https://erovuk.ru/demo/) использует отдельный [Worker на workers.dev](https://masya-leaderboard.masya-worker.workers.dev/api/health) с базой `masya-leaderboard`. Источник GitHub Pages остаётся в ветке `main`. Для следующих обновлений рабочего API используй окружение `production` из каталога `masya-worker`.
+[Лавка Маси на erovuk.ru](https://erovuk.ru/) использует отдельный [Worker на workers.dev](https://masya-leaderboard.masya-worker.workers.dev/api/health) с базой `masya-leaderboard`. Источник GitHub Pages остаётся в ветке `main`. Для следующих обновлений рабочего API используй окружение `production` из каталога `masya-worker`.
 
 ```powershell
 npx wrangler@4 d1 migrations apply masya-leaderboard --remote --env production
@@ -19,7 +19,7 @@ Worker развёрнут по адресу [masya-leaderboard-test.masya-worker
 python -m http.server 8081 --bind 127.0.0.1
 ```
 
-Открой [тестовую версию на порту 8081](http://127.0.0.1:8081/demo/). Она обращается к опубликованному API. Порт 8080 по-прежнему использует локальный Worker и отдельное сохранение браузера.
+Открой [тестовую версию на порту 8081](http://127.0.0.1:8081/). Она обращается к опубликованному API. Порт 8080 по-прежнему использует локальный Worker и отдельное сохранение браузера.
 
 ## Локальный запуск
 
@@ -37,7 +37,7 @@ npx wrangler@4 d1 migrations apply masya-leaderboard-test --local
 npx wrangler@4 dev --local --ip 127.0.0.1 --port 8787
 ```
 
-Открой `http://127.0.0.1:8080/demo/` и зайди в «Магазин» → «Рейтинг». Он также доступен через `http://localhost:8080/demo/`. Сохранения на этих двух адресах раздельны по правилам браузера. Игроки из обоих адресов увидят общий локальный рейтинг. Локальная D1 не требует входа в Cloudflare.
+Открой `http://127.0.0.1:8080/` и зайди в «Магазин» → «Рейтинг». Он также доступен через `http://localhost:8080/`. Сохранения на этих двух адресах раздельны по правилам браузера. Игроки из обоих адресов увидят общий локальный рейтинг. Локальная D1 не требует входа в Cloudflare.
 
 ## Развёртывание тестового Worker в другом аккаунте
 
