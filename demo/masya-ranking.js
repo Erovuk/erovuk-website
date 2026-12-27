@@ -37,10 +37,11 @@
   }
 
   class ApiError extends Error {
-    constructor(status, code, detail) {
+    constructor(status, code, detail, payload) {
       super(code);
       this.status = status;
       this.detail = detail;
+      this.payload = payload;
     }
   }
 
@@ -53,7 +54,7 @@
       signal: keepalive ? undefined : AbortSignal.timeout(10_000),
     });
     const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new ApiError(response.status, result.error, result.message);
+    if (!response.ok) throw new ApiError(response.status, result.error, result.message, result);
     return result;
   }
 
@@ -74,7 +75,7 @@
   const errorText = error => error.detail || messages[error.message] || 'Рейтинг недоступен.';
   const format = new Intl.NumberFormat('ru-RU');
 
-  function mount({ transaction, readRanking, readPending, readGuestNickname, canSave }) {
+  function mount({ transaction, readRanking, readPending, readGuestNickname, resetLocal, canSave }) {
     const dialog = document.querySelector('#wx-ranking');
     const trigger = document.querySelector('#wx-ranking-open');
     const find = id => dialog.querySelector('#wx-ranking-' + id);
@@ -100,6 +101,35 @@
     let enrolling;
     let retryEnrollmentAt = 0;
     let editingNickname = false;
+    let lastProfileCheck = 0;
+
+    async function applyReset(token, result) {
+      if (!Number.isSafeInteger(result?.progressEpoch) || !Number.isSafeInteger(result.version) ||
+          !Number.isSafeInteger(result.serverTime)) return;
+      const current = readRanking();
+      if (current?.token !== token || result.progressEpoch <= (current.progressEpoch ?? 0)) return;
+      const reset = await transaction((state, _, now) => {
+        const ranking = state.ranking;
+        if (ranking?.token !== token || result.progressEpoch <= (ranking.progressEpoch ?? 0)) return false;
+        resetLocal(state, now);
+        Object.assign(ranking, {
+          progressEpoch: result.progressEpoch, version: result.version, events: [],
+          serverTime: result.serverTime, clientTime: now, lastEvent: result.serverTime, lastLocal: now,
+          prejoinThrough: 0, overflow: false,
+        });
+        return true;
+      });
+      if (reset) {
+        syncWarning = 'Прогресс сброшен.';
+        syncStatus.textContent = syncWarning;
+      }
+    }
+
+    async function checkProfile(token) {
+      if (!token || !api || !navigator.onLine || Date.now() - lastProfileCheck < 60000) return;
+      lastProfileCheck = Date.now();
+      await applyReset(token, await request('players/me', { token }));
+    }
 
     function identity(ranking = readRanking()) {
       if (!editingNickname && !form.matches(':focus-within')) input.value = ranking?.nickname || readGuestNickname() || '';
@@ -138,7 +168,7 @@
       return preparing;
     }
 
-    async function sync({ keepalive = false } = {}) {
+    async function sync({ keepalive = false, checkIdle = true } = {}) {
       if (!api || !navigator.onLine || !readRanking() || !navigator.locks || !canSave()) return;
       return navigator.locks.request('masya-ranking-sync', { ifAvailable: keepalive }, async lock => {
         if (!lock) return;
@@ -151,17 +181,31 @@
           return {
             token: ranking.token,
             base: ranking.version,
+            progressEpoch: ranking.progressEpoch ?? 0,
             events: ranking.events.slice(0, batchSize),
           };
         }, { background: true });
-        if (!batch?.events.length) return;
-        const { version, limited } = await request('progress/sync', {
-          method: 'POST', token: batch.token, data: { base: batch.base, events: batch.events }, keepalive,
-        });
+        if (!batch?.events.length) {
+          if (!keepalive && checkIdle) await checkProfile(batch?.token);
+          return;
+        }
+        let response;
+        try {
+          response = await request('progress/sync', {
+            method: 'POST', token: batch.token,
+            data: { base: batch.base, progressEpoch: batch.progressEpoch, events: batch.events }, keepalive,
+          });
+        } catch (error) {
+          if (error.message !== 'progress_reset') throw error;
+          await applyReset(batch.token, error.payload);
+          return;
+        }
+        const { version, limited } = response;
         if (!Number.isSafeInteger(version) || version <= batch.base) throw new ApiError(409, 'version');
         const pending = await transaction(state => {
           const ranking = state.ranking;
-          if (ranking?.token !== batch.token || version <= ranking.version) return 0;
+          if (ranking?.token !== batch.token || (ranking.progressEpoch ?? 0) !== batch.progressEpoch ||
+              version <= ranking.version) return 0;
           const count = version - ranking.version;
           if (count > ranking.events.length) throw new ApiError(409, 'version');
           ranking.events.splice(0, count);
@@ -285,7 +329,7 @@
         identity();
         let problem = '';
         try {
-          await sync();
+          await sync({ checkIdle: false });
         } catch (error) {
           problem = errorText(error);
         }
@@ -296,6 +340,7 @@
         ]);
         if (publicResult.status === 'rejected') throw publicResult.reason;
         const me = ownResult.status === 'fulfilled' ? ownResult.value : null;
+        if (me && profile) await applyReset(profile.token, me);
         if (me && profile && me.nickname !== profile.nickname) {
           await transaction(state => {
             const current = state.ranking;
@@ -343,9 +388,12 @@
             const accepted = state.rankingDraft;
             state.ranking = {
               id: result.id, token: result.token, serverTime: result.serverTime, clientTime: now,
-              lastEvent: result.serverTime, lastLocal: now, version: 0, events: [],
+              lastEvent: result.serverTime, lastLocal: now, version: result.version ?? 0, events: [],
+              progressEpoch: result.progressEpoch ?? 0,
             };
-            if (history && accepted?.ticket === history.ticket) {
+            if (result.progressEpoch > 0) {
+              resetLocal(state, now);
+            } else if (history && accepted?.ticket === history.ticket) {
               Object.assign(state.ranking, {
                 serverTime: accepted.serverTime, clientTime: accepted.clientTime,
                 lastEvent: accepted.lastEvent, lastLocal: accepted.lastLocal,
@@ -427,6 +475,7 @@
     dialog.addEventListener('close', () => trigger.focus({ preventScroll: true }));
     retry.addEventListener('click', refresh);
     addEventListener('online', async () => {
+      lastProfileCheck = 0;
       prepare();
       autoEnroll();
       if (!dialog.open) {
@@ -460,6 +509,7 @@
 
     prepare();
     autoEnroll();
+    checkProfile(readRanking()?.token).catch(() => {});
     return { purchase: () => scheduleSync(3200), afterPet: autoEnroll };
   }
 

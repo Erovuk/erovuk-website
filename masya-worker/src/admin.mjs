@@ -1,5 +1,6 @@
-import { page, loginPage, playersPage, journalPage, css } from './admin-view.mjs';
+import { page, loginPage, playersPage, journalPage, confirmProfileAction, css } from './admin-view.mjs';
 import { moderateNickname } from './nickname.mjs';
+import { initialState } from './progress.mjs';
 
 const cookieName = '__Host-masya-admin';
 const sessionSeconds = 2 * 60 * 60;
@@ -123,7 +124,7 @@ async function listPlayers(env, url) {
       (SELECT COUNT(*) FROM nickname_reports
        WHERE player_id = players.id AND nickname_revision = players.nickname_revision) AS reports
     FROM players
-    WHERE ? = '' OR instr(lower(nickname), lower(?)) > 0 OR id = ?
+    WHERE deleted_at IS NULL AND (? = '' OR instr(lower(nickname), lower(?)) > 0 OR id = ?)
     ORDER BY balance DESC, created_at, id
     LIMIT ? OFFSET ?
   `).bind(Math.floor(Date.now() / 60000) - 7 * 24 * 60, query, query, query.toLowerCase(), perPage + 1, (number - 1) * perPage).all();
@@ -151,11 +152,39 @@ async function listJournal(env, url) {
 }
 
 const moderationActions = {
-  hide: ["UPDATE players SET status = 'hidden' WHERE id = ? AND status = 'active'", 'hidden'],
-  restore: ["UPDATE players SET status = 'active' WHERE id = ? AND status = 'hidden' AND nickname_review IS NULL", 'active'],
-  block: ["UPDATE players SET status = 'blocked' WHERE id = ? AND status <> 'blocked'", 'blocked'],
-  unblock: ["UPDATE players SET status = 'hidden' WHERE id = ? AND status = 'blocked'", 'unblocked'],
+  hide: ["UPDATE players SET status = 'hidden' WHERE id = ? AND status = 'active' AND deleted_at IS NULL", 'hidden'],
+  restore: ["UPDATE players SET status = 'active' WHERE id = ? AND status = 'hidden' AND nickname_review IS NULL AND deleted_at IS NULL", 'active'],
+  block: ["UPDATE players SET status = 'blocked' WHERE id = ? AND status <> 'blocked' AND deleted_at IS NULL", 'blocked'],
+  unblock: ["UPDATE players SET status = 'hidden' WHERE id = ? AND status = 'blocked' AND deleted_at IS NULL", 'unblocked'],
 };
+
+async function profileAction(request, env, url, id, action) {
+  const selected = selection(url);
+  if (request.method === 'GET') {
+    const player = await env.DB.prepare('SELECT nickname, progress_epoch FROM players WHERE id = ? AND deleted_at IS NULL')
+      .bind(id).first();
+    if (!player) return redirect(listUrl(selected, selected.number, 'unchanged'));
+    return respond(confirmProfileAction(action, player, url.pathname + url.search, listUrl(selected)));
+  }
+  const form = await readForm(request);
+  const rawEpoch = form.get('epoch') ?? '';
+  const epoch = Number(rawEpoch);
+  if (form.get('confirm') !== 'yes' || !/^\d+$/.test(rawEpoch) || !Number.isSafeInteger(epoch)) {
+    return redirect(listUrl(selected, selected.number, 'unchanged'));
+  }
+  const now = Date.now();
+  const reset = action === 'reset';
+  const result = reset ? await env.DB.prepare(`
+    UPDATE players
+    SET state_json = ?, balance = 0, total_earned = 0, save_version = 0,
+        progress_epoch = progress_epoch + 1, updated_at = ?
+    WHERE id = ? AND progress_epoch = ? AND deleted_at IS NULL
+  `).bind(JSON.stringify(initialState(now)), now, id, epoch).run() : await env.DB.prepare(`
+    UPDATE players SET status = 'blocked', deleted_at = ?
+    WHERE id = ? AND progress_epoch = ? AND deleted_at IS NULL
+  `).bind(now, id, epoch).run();
+  return redirect(listUrl(selected, selected.number, result.meta.changes ? action : 'unchanged'));
+}
 
 async function moderate(request, env, url, id, action) {
   const selected = selection(url);
@@ -166,7 +195,7 @@ async function moderate(request, env, url, id, action) {
     if (checked.error) return redirect(listUrl(selected, selected.number, checked.error));
     result = await env.DB.prepare(`
       UPDATE players SET nickname = ?, nickname_review = NULL, nickname_revision = nickname_revision + 1
-      WHERE id = ? AND (nickname <> ? OR nickname_review IS NOT NULL)
+      WHERE id = ? AND (nickname <> ? OR nickname_review IS NOT NULL) AND deleted_at IS NULL
     `).bind(checked.nickname, id, checked.nickname).run();
     success = 'renamed';
   } else {
@@ -205,9 +234,13 @@ export default {
         return redirect('/', '');
       }
       const [, resource, id, action, trailing] = url.pathname.split('/');
-      if (request.method === 'POST' && resource === 'players' && playerId.test(id ?? '') &&
-          (action === 'rename' || Object.hasOwn(moderationActions, action)) && trailing === undefined) {
-        return await moderate(request, env, url, id, action);
+      if (resource === 'players' && playerId.test(id ?? '') && trailing === undefined) {
+        if ((request.method === 'GET' || request.method === 'POST') && (action === 'reset' || action === 'delete')) {
+          return await profileAction(request, env, url, id, action);
+        }
+        if (request.method === 'POST' && (action === 'rename' || Object.hasOwn(moderationActions, action))) {
+          return await moderate(request, env, url, id, action);
+        }
       }
       return respond(page('<h1>Страница недоступна</h1><a href="/">К списку игроков</a>'), 404);
     } catch (error) {

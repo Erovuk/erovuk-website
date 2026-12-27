@@ -10,12 +10,14 @@ const fixtureId = '00000000-0000-0000-0000-000000000001';
 const schema = readFileSync(new URL('../migrations/0001_leaderboard.sql', import.meta.url), 'utf8');
 const moderation = readFileSync(new URL('../migrations/0002_nickname_moderation.sql', import.meta.url), 'utf8');
 const sessions = readFileSync(new URL('../migrations/0003_admin_sessions.sql', import.meta.url), 'utf8');
+const cleanup = readFileSync(new URL('../migrations/0004_profile_cleanup.sql', import.meta.url), 'utf8');
 
 async function fixture() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(schema);
   sqlite.exec(moderation);
   sqlite.exec(sessions);
+  sqlite.exec(cleanup);
   sqlite.prepare(`
     INSERT INTO players (id, token_hash, nickname, balance, total_earned, state_json, created_at, updated_at, last_seen_at)
     VALUES (?, 'private-hash', '<Игрок>', 100, 120, '{}', 0, 0, 0)
@@ -46,6 +48,7 @@ async function fixture() {
     request: (path, init) => admin.fetch(new Request(origin + path, init), env),
     status: () => sqlite.prepare('SELECT status FROM players WHERE id=?').get(fixtureId).status,
     player: () => sqlite.prepare('SELECT nickname, nickname_revision, balance, total_earned FROM players WHERE id=?').get(fixtureId),
+    progress: () => sqlite.prepare('SELECT state_json, save_version, progress_epoch, deleted_at FROM players WHERE id=?').get(fixtureId),
     log: () => sqlite.prepare('SELECT action, actor FROM moderation_log ORDER BY id').all(),
     close: () => sqlite.close(),
   };
@@ -111,4 +114,35 @@ test('missing credentials disable the admin', async t => {
   t.after(db.close);
   delete db.env.ADMIN_SESSION_KEY;
   assert.equal((await db.request('/')).status, 503);
+});
+
+test('admin confirmation resets the selected player once and archives their card', async t => {
+  const db = await fixture();
+  t.after(db.close);
+  const login = await db.request('/login', post({ key }));
+  const session = login.headers.get('Set-Cookie').split(';')[0];
+  const selected = '/players/' + fixtureId;
+  assert.equal((await db.request(selected + '/reset', { headers: { Cookie: session } })).status, 200);
+  assert.equal(db.player().balance, 100);
+  await db.request(selected + '/reset', post({ epoch: 0 }, session));
+  assert.equal(db.player().balance, 100);
+  assert.match((await db.request(selected + '/reset', post({ confirm: 'yes', epoch: 0 }, session))).headers.get('Location'), /notice=reset/);
+  const reset = db.progress();
+  assert.equal(reset.progress_epoch, 1);
+  assert.equal(reset.save_version, 0);
+  assert.equal(db.player().balance, 0);
+  assert.equal(db.player().total_earned, 0);
+  assert.ok(JSON.parse(reset.state_json).levels.every(level => level === 0));
+  assert.match((await db.request(selected + '/reset', post({ confirm: 'yes', epoch: 0 }, session))).headers.get('Location'), /notice=unchanged/);
+  assert.equal(db.progress().progress_epoch, 1);
+
+  assert.equal((await db.request(selected + '/delete', { headers: { Cookie: session } })).status, 200);
+  assert.equal(db.status(), 'active');
+  assert.match((await db.request(selected + '/delete', post({ confirm: 'yes', epoch: 1 }, session))).headers.get('Location'), /notice=delete/);
+  assert.equal(db.status(), 'blocked');
+  assert.ok(db.progress().deleted_at > 0);
+  await db.request(selected + '/unblock', post({}, session));
+  assert.equal(db.status(), 'blocked');
+  assert.doesNotMatch(await (await db.request('/', { headers: { Cookie: session } })).text(), /&lt;Игрок&gt;/);
+  assert.deepEqual(db.log().map(row => row.action), ['reset', 'delete']);
 });

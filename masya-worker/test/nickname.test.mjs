@@ -52,7 +52,7 @@ test('recognizes reserved names and common abuse evasion', () => {
 async function fixture(t) {
   const sqlite = new DatabaseSync(':memory:');
   t.after(() => sqlite.close());
-  for (const name of ['0001_leaderboard', '0002_nickname_moderation']) {
+  for (const name of ['0001_leaderboard', '0002_nickname_moderation', '0004_profile_cleanup']) {
     sqlite.exec(readFileSync(new URL('../migrations/' + name + '.sql', import.meta.url), 'utf8'));
   }
   const limiter = { limit: async () => ({ success: true }) };
@@ -135,6 +135,31 @@ test('the leaderboard sorts wallets after purchases and includes passive earning
   assert.equal((await sync(buyer, 3, [[now, 'p']])).version, 4);
   board = (await api('leaderboard', 'GET')).players;
   assert.deepEqual(board.map(row => [row.id, row.balance]), [[buyer.id, 6], [saver.id, 4]]);
+});
+
+test('old progress batches cannot restore a reset wallet or a removed player', async t => {
+  const { api, join, sqlite } = await fixture(t);
+  const player = await join('Тестовый Мурчик');
+  const submit = (epoch, base, at, clicks) => api('progress/sync', 'POST',
+    { base, progressEpoch: epoch, events: [[at, 'c', clicks]] }, player.token);
+  assert.equal((await submit(0, 0, player.serverTime, 10)).version, 1);
+
+  const resetAt = Date.now();
+  const { state_json } = sqlite.prepare('SELECT state_json FROM players WHERE id=?').get(player.id);
+  const blank = { ...JSON.parse(state_json), at: resetAt, balance: 0, earned: 0 };
+  sqlite.prepare('UPDATE players SET balance=0, total_earned=0, state_json=?, save_version=0, progress_epoch=1 WHERE id=?')
+    .run(JSON.stringify(blank), player.id);
+  const outOfDate = await submit(0, 1, resetAt, 20);
+  assert.equal(outOfDate.error, 'progress_reset');
+  assert.equal(outOfDate.progressEpoch, 1);
+  assert.equal(outOfDate.version, 0);
+  assert.equal((await api('players/me', 'GET', null, player.token)).balance, 0);
+  assert.equal((await submit(1, 0, outOfDate.serverTime, 2)).version, 1);
+  assert.equal((await api('players/me', 'GET', null, player.token)).balance, 2);
+
+  sqlite.prepare("UPDATE players SET status='blocked', deleted_at=? WHERE id=?").run(Date.now(), player.id);
+  assert.equal((await submit(1, 1, Date.now(), 3)).status, 401);
+  assert.deepEqual((await api('leaderboard', 'GET')).players, []);
 });
 
 test('quarantine keeps balance and progress, blocks publication and clears after a valid rename', async t => {

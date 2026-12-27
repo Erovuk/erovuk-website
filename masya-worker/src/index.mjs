@@ -6,9 +6,9 @@ const bodyLimit = 32 * 1024;
 const day = 86400_000;
 const tokenPattern = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([0-9a-f]{64})$/;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const visible = "status = 'active' AND nickname_review IS NULL";
+const visible = "status = 'active' AND nickname_review IS NULL AND deleted_at IS NULL";
 const publicFields = 'id, nickname, balance';
-const privateFields = publicFields + ', total_earned, state_json, save_version, created_at, updated_at, last_seen_at, status, nickname_revision, nickname_changed_at, nickname_review';
+const privateFields = publicFields + ', total_earned, state_json, save_version, created_at, updated_at, last_seen_at, status, nickname_revision, nickname_changed_at, nickname_review, progress_epoch';
 
 class HttpError extends Error {
   constructor(status, code) {
@@ -109,16 +109,17 @@ async function register(request, env, now) {
     version, now, version ? now - 2000 : now, now).run();
   if (created.meta.changes) {
     await invalidateLeaderboard(request);
-    return json({ id, token: id + '.' + secret, nickname: name, serverTime: now, version }, 201);
+    return json({ id, token: id + '.' + secret, nickname: name, serverTime: now, version, progressEpoch: 0 }, 201);
   }
 
   // The ticket ID can be claimed only once. The same browser may retry a lost response.
-  const existing = await env.DB.prepare('SELECT nickname, created_at, save_version, status FROM players WHERE id = ? AND token_hash = ?')
+  const existing = await env.DB.prepare('SELECT nickname, created_at, save_version, status, progress_epoch FROM players WHERE id = ? AND token_hash = ? AND deleted_at IS NULL')
     .bind(id, digest).first();
   if (!existing) throw new HttpError(409, 'prejoin_claimed');
   if (existing.status === 'blocked') throw new HttpError(403, 'blocked');
   return json({ id, token: id + '.' + secret, nickname: existing.nickname,
-    serverTime: existing.created_at, version: existing.save_version });
+    serverTime: existing.progress_epoch ? now : existing.created_at,
+    version: existing.save_version, progressEpoch: existing.progress_epoch });
 }
 
 async function limit(binding, key) {
@@ -129,7 +130,7 @@ async function authorize(request, env) {
   // D1 matches both the public id and the digest of the random bearer secret.
   const match = tokenPattern.exec((request.headers.get('Authorization') ?? '').replace(/^Bearer /i, ''));
   if (!match || !/^Bearer /i.test(request.headers.get('Authorization'))) throw new HttpError(401, 'token');
-  const player = await env.DB.prepare('SELECT ' + privateFields + ' FROM players WHERE id = ? AND token_hash = ?')
+  const player = await env.DB.prepare('SELECT ' + privateFields + ' FROM players WHERE id = ? AND token_hash = ? AND deleted_at IS NULL')
     .bind(match[1], await tokenHash(match[2])).first();
   if (!player) throw new HttpError(401, 'token');
   if (player.status === 'blocked') throw new HttpError(403, 'blocked');
@@ -144,6 +145,8 @@ function view(player) {
     balance: player.balance,
     totalEarned: player.total_earned,
     version: player.save_version,
+    progressEpoch: player.progress_epoch,
+    serverTime: Date.now(),
     nicknameNeedsChange: player.nickname_review !== null,
   };
 }
@@ -219,12 +222,18 @@ async function logProgress(db, id, now, reason) {
     .bind(id, Math.floor(now / 60000), reason).run();
 }
 
+function resetReply(player) {
+  return json({ error: 'progress_reset', progressEpoch: player.progress_epoch, version: player.save_version, serverTime: Date.now() }, 409);
+}
+
 async function synchronize(request, env, player, now, context) {
-  const { base, events } = await body(request);
+  const { base, events, progressEpoch = 0 } = await body(request);
   if (!Number.isSafeInteger(base) || base < 0 || !Array.isArray(events) ||
+      !Number.isSafeInteger(progressEpoch) || progressEpoch < 0 ||
       events.length < 1 || events.length > maxEvents || !Number.isSafeInteger(base + events.length)) {
     throw new HttpError(400, 'progress');
   }
+  if (progressEpoch !== player.progress_epoch) return resetReply(player);
   if (base < player.save_version) return json({ version: player.save_version });
   if (base > player.save_version) return json({ error: 'version', version: player.save_version }, 409);
   if (base && now - player.updated_at < 2000) throw new HttpError(429, 'rate_limit');
@@ -245,11 +254,14 @@ async function synchronize(request, env, player, now, context) {
     UPDATE players
     SET balance = ?, total_earned = ?, state_json = ?, save_version = ?, updated_at = ?, last_seen_at = ?
     WHERE id = ? AND save_version = ? AND state_json = ? AND status != 'blocked'
+      AND progress_epoch = ? AND deleted_at IS NULL
   `).bind(result.balance, result.totalEarned, JSON.stringify(result.state), version, now, now,
-    player.id, base, player.state_json).run();
+    player.id, base, player.state_json, progressEpoch).run();
   if (!update.meta.changes) {
-    const latest = await env.DB.prepare('SELECT save_version, status FROM players WHERE id = ?').bind(player.id).first();
+    const latest = await env.DB.prepare('SELECT save_version, status, progress_epoch FROM players WHERE id = ? AND deleted_at IS NULL')
+      .bind(player.id).first();
     if (!latest || latest.status === 'blocked') throw new HttpError(403, 'blocked');
+    if (latest.progress_epoch !== progressEpoch) return resetReply(latest);
     if (latest.save_version === base) throw new HttpError(409, 'changed');
     return json({ version: latest.save_version });
   }

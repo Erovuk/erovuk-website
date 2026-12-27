@@ -8,8 +8,10 @@ const feedback = {
   hidden: 'Игрок скрыт из рейтинга.', active: 'Игрок возвращён в рейтинг.',
   blocked: 'Участие игрока заблокировано.', unblocked: 'Блокировка снята. Игрок остаётся скрытым.',
   renamed: 'Ник изменён.', unchanged: 'Изменений нет.',
+  reset: 'Прогресс игрока сброшен.', delete: 'Карточка удалена из списка.',
 };
-const actions = { rename: 'Смена ника', hide: 'Скрытие', restore: 'Возврат', block: 'Блокировка', unblock: 'Разблокировка', quarantine: 'Ник скрыт по итогам проверки' };
+const actions = { rename: 'Смена ника', hide: 'Скрытие', restore: 'Возврат', block: 'Блокировка', unblock: 'Разблокировка',
+  quarantine: 'Ник скрыт по итогам проверки', reset: 'Сброс прогресса', delete: 'Удаление карточки' };
 const actors = { player: 'Игрок', admin: 'Администратор', audit: 'Проверка базы' };
 const escape = value => String(value).replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -47,6 +49,7 @@ function playerRow(player, queryString) {
   if (player.status === 'active') buttons += control('hide', 'Скрыть');
   if (player.status === 'hidden' && !player.nickname_review) buttons += control('restore', 'Вернуть');
   buttons += player.status === 'blocked' ? control('unblock', 'Разблокировать') : control('block', 'Заблокировать');
+  const profileLink = (action, label) => '<a href="/players/' + escape(player.id) + '/' + action + escape(queryString) + '">' + label + '</a>';
   return `<tr>
     <td><strong>${escape(player.nickname)}</strong><small>${escape(player.id)}</small></td>
     <td class="numeric">${numbers.format(player.balance)}</td>
@@ -61,8 +64,24 @@ function playerRow(player, queryString) {
         <label>Новый ник <input name="nickname" value="${escape(player.nickname)}" minlength="2" maxlength="24" required></label>
         <button type="submit">Сохранить</button>
       </form>
-    </details></td>
+    </details><div class="row-actions profile-actions">
+      ${profileLink('reset', 'Сбросить прогресс')}${profileLink('delete', 'Удалить карточку')}
+    </div></td>
   </tr>`;
+}
+
+export function confirmProfileAction(action, player, path, back) {
+  const reset = action === 'reset';
+  const label = reset ? 'Сбросить прогресс' : 'Удалить карточку';
+  const message = reset
+    ? 'Баланс, заработанные мурчики, покупки и бонусы будут сброшены. В браузере игрока сброс применится при следующем подключении к рейтингу.'
+    : 'Карточка исчезнет из админки и публичного рейтинга. Запись об удалении сохранится в журнале.';
+  return page(`<h1>${label}?</h1><p><strong>${escape(player.nickname)}</strong></p><p>${message}</p>
+    <form method="post" action="${escape(path)}" class="row-actions">
+      <input type="hidden" name="epoch" value="${escape(player.progress_epoch)}">
+      <button class="block" type="submit" name="confirm" value="yes">${label}</button>
+      <a href="${escape(back)}">Отмена</a>
+    </form>`);
 }
 
 export function playersPage({ rows, query, number, notice, previous, next, queryString }) {
@@ -137,6 +156,9 @@ button:hover{background:#ffedc8}
 .hide,.block{background:#2c2426;color:#ffd2bd;border-color:#94675e}
 .hide:hover,.block:hover{background:#462e2b}
 .row-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.profile-actions{margin-top:5px}
+.profile-actions a{display:inline-block;padding:5px 8px;border:1px solid #94675e;border-radius:4px;color:#ffd2bd;text-decoration:none}
+.profile-actions a:hover{background:#462e2b}
 details{margin-top:5px}
 summary{cursor:pointer;color:#ffd69e}
 .rename{margin-top:6px;display:grid;gap:5px;min-width:9rem}
