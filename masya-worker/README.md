@@ -127,15 +127,15 @@ npx wrangler@4 deploy --config wrangler.admin.jsonc
 npx wrangler@4 d1 execute masya-leaderboard-test --remote --command "SELECT id, nickname, balance, total_earned, save_version, datetime(last_seen_at/1000,'unixepoch') AS seen_utc, status FROM players ORDER BY balance DESC LIMIT 100"
 npx wrangler@4 d1 execute masya-leaderboard-test --remote --command "SELECT player_id, datetime(minute*60,'unixepoch') AS time_utc, reason FROM suspicious_progress ORDER BY minute DESC LIMIT 100"
 
-# Замена оскорбительного ника и скрытие из рейтинга
-npx wrangler@4 d1 execute masya-leaderboard-test --remote --command "UPDATE players SET nickname='Игрок' WHERE id='PLAYER_UUID'"
-npx wrangler@4 d1 execute masya-leaderboard-test --remote --command "UPDATE players SET status='hidden' WHERE id='PLAYER_UUID'"
+# Служебная замена ника на нейтральное имя и скрытие активного игрока
+npx wrangler@4 d1 execute masya-leaderboard-test --remote --command "UPDATE players SET nickname='Игрок', nickname_review=NULL, nickname_revision=nickname_revision+1 WHERE id='PLAYER_UUID' AND (nickname<>'Игрок' OR nickname_review IS NOT NULL)"
+npx wrangler@4 d1 execute masya-leaderboard-test --remote --command "UPDATE players SET status='hidden' WHERE id='PLAYER_UUID' AND status='active'"
 
 # Пример изменения подтверждённого баланса на 500 мурчиков
 npx wrangler@4 d1 execute masya-leaderboard-test --remote --command "UPDATE players SET balance=500, total_earned=MAX(total_earned,500), state_json=json_set(state_json,'$.balance',500000,'$.earned',MAX(json_extract(state_json,'$.earned'),500000)) WHERE id='PLAYER_UUID'"
 
 # Возвращение в рейтинг, блокировка записи и очистка старого журнала
-npx wrangler@4 d1 execute masya-leaderboard-test --remote --command "UPDATE players SET status='active' WHERE id='PLAYER_UUID'"
+npx wrangler@4 d1 execute masya-leaderboard-test --remote --command "UPDATE players SET status='active' WHERE id='PLAYER_UUID' AND status='hidden' AND nickname_review IS NULL"
 npx wrangler@4 d1 execute masya-leaderboard-test --remote --command "UPDATE players SET status='blocked' WHERE id='PLAYER_UUID'"
 npx wrangler@4 d1 execute masya-leaderboard-test --remote --command "DELETE FROM suspicious_progress WHERE minute < CAST(unixepoch('now','-90 days')/60 AS INTEGER)"
 ```
