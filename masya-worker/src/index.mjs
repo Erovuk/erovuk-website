@@ -1,5 +1,6 @@
 import { initialState, InvalidProgress, maxEvents, replay } from './progress.mjs';
 import { moderateNickname, nicknameMessages } from './nickname.mjs';
+import { makeTicket, readTicket, secretPattern, hex } from './prejoin.mjs';
 
 const bodyLimit = 32 * 1024;
 const day = 86400_000;
@@ -54,10 +55,57 @@ function nickname(value) {
   return result.nickname;
 }
 
-const hex = bytes => Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('');
-
 async function tokenHash(token) {
   return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)));
+}
+
+async function register(request, env, now) {
+  const { nickname: proposed, history } = await body(request);
+  const name = nickname(proposed);
+  let id = crypto.randomUUID();
+  let secret = hex(crypto.getRandomValues(new Uint8Array(32)));
+  let imported = { state: initialState(now), balance: 0, totalEarned: 0 };
+  let version = 0;
+  if (history !== undefined) {
+    if (!history || !Array.isArray(history.events) || history.events.length > maxEvents ||
+        typeof history.claimKey !== 'string' || !secretPattern.test(history.claimKey)) {
+      throw new HttpError(422, 'prejoin');
+    }
+    const ticket = await readTicket(env.PREJOIN_SIGNING_KEY, history.ticket, now);
+    if (!ticket) throw new HttpError(422, 'prejoin');
+    id = ticket.id;
+    secret = history.claimKey;
+    if (history.events.length) {
+      try {
+        imported = replay(initialState(ticket.startedAt), history.events, now);
+      } catch (error) {
+        if (!(error instanceof InvalidProgress)) throw error;
+        throw new HttpError(422, 'prejoin');
+      }
+      version = history.events.length;
+    } else {
+      imported.state = initialState(ticket.startedAt);
+    }
+  }
+  const digest = await tokenHash(secret);
+  const created = await env.DB.prepare(`
+    INSERT INTO players (id, token_hash, nickname, balance, total_earned, state_json, save_version,
+                         created_at, updated_at, last_seen_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO NOTHING
+  `).bind(id, digest, name, imported.balance, imported.totalEarned, JSON.stringify(imported.state),
+    version, now, version ? now - 2000 : now, now).run();
+  if (created.meta.changes) return json({
+    id, token: id + '.' + secret, nickname: name, serverTime: now, version,
+  }, 201);
+
+  // The ticket ID can be claimed only once. The same browser may retry a lost response.
+  const existing = await env.DB.prepare('SELECT nickname, created_at, save_version, status FROM players WHERE id = ? AND token_hash = ?')
+    .bind(id, digest).first();
+  if (!existing) throw new HttpError(409, 'prejoin_claimed');
+  if (existing.status === 'blocked') throw new HttpError(403, 'blocked');
+  return json({ id, token: id + '.' + secret, nickname: existing.nickname,
+    serverTime: existing.created_at, version: existing.save_version });
 }
 
 async function limit(binding, key) {
@@ -204,16 +252,15 @@ async function route(request, env, context) {
     case 'GET /api/health':
       await env.DB.prepare('SELECT id FROM players LIMIT 1').first();
       return json({ ok: true });
+    case 'POST /api/prejoin': {
+      await limit(env.PREJOIN_LIMIT, ip);
+      const ticket = await makeTicket(env.PREJOIN_SIGNING_KEY, now);
+      if (!ticket) throw new HttpError(503, 'prejoin_unavailable');
+      return json(ticket, 201);
+    }
     case 'POST /api/players': {
       await limit(env.CREATE_LIMIT, ip);
-      const name = nickname((await body(request)).nickname);
-      const id = crypto.randomUUID();
-      const secret = hex(crypto.getRandomValues(new Uint8Array(32)));
-      await env.DB.prepare(`
-        INSERT INTO players (id, token_hash, nickname, state_json, created_at, updated_at, last_seen_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).bind(id, await tokenHash(secret), name, JSON.stringify(initialState(now)), now, now, now).run();
-      return json({ id, token: id + '.' + secret, nickname: name, serverTime: now }, 201);
+      return register(request, env, now);
     }
     case 'GET /api/leaderboard': {
       const cache = globalThis.caches?.default;

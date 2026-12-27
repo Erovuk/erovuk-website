@@ -58,7 +58,8 @@ async function fixture(t) {
   const limiter = { limit: async () => ({ success: true }) };
   const env = {
     ALLOWED_ORIGINS: 'https://example.test', API_LIMIT: limiter, CREATE_LIMIT: limiter,
-    PLAYER_LIMIT: limiter, NICKNAME_REPORT_LIMIT: limiter,
+    PLAYER_LIMIT: limiter, NICKNAME_REPORT_LIMIT: limiter, PREJOIN_LIMIT: limiter,
+    PREJOIN_SIGNING_KEY: '7'.repeat(64),
     DB: { prepare(sql) {
       const statement = sqlite.prepare(sql);
       const operations = (...args) => ({
@@ -78,6 +79,41 @@ async function fixture(t) {
   };
   return { api, sqlite, join: nickname => api('players', 'POST', { nickname }) };
 }
+
+test('a guest result is checked on signup, spent once, and survives a lost signup response', async t => {
+  const { api, sqlite } = await fixture(t);
+  const guest = await api('prejoin', 'POST');
+  assert.equal(guest.status, 201);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM players').get().n, 0);
+
+  const history = {
+    ticket: guest.ticket, claimKey: 'b'.repeat(64),
+    events: [[guest.serverTime, 'c', 10], [guest.serverTime, 'b', 0, 0], [guest.serverTime, 'c', 2]],
+  };
+  const signup = { nickname: 'Рыжий Кот', coins: 987_654, history };
+  const rejected = await api('players', 'POST', { ...signup, history: { ...history, ticket: 'invalid' } });
+  assert.equal(rejected.status, 422);
+  const outsideWindow = await api('players', 'POST', { ...signup,
+    history: { ...history, events: [[guest.serverTime - 3000, 'c', 20]] } });
+  assert.equal(outsideWindow.status, 422);
+
+  const created = await api('players', 'POST', signup);
+  assert.equal(created.status, 201);
+  assert.equal(created.version, 3);
+  const me = await api('leaderboard/me', 'GET', null, created.token);
+  assert.equal(me.balance, 6);
+  assert.equal(me.totalEarned, 14);
+  const again = await api('players', 'POST', signup);
+  assert.equal(again.status, 200);
+  assert.equal(again.token, created.token);
+  const reused = await api('players', 'POST', { ...signup, history: { ...history, claimKey: 'c'.repeat(64) } });
+  assert.equal(reused.status, 409);
+
+  const next = await api('progress/sync', 'POST', { base: 3, events: [[guest.serverTime + 1, 'c', 1]] }, created.token);
+  assert.equal(next.version, 4);
+  assert.equal((await api('leaderboard/me', 'GET', null, created.token)).balance, 8);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM players').get().n, 1);
+});
 
 test('quarantine keeps balance and progress, blocks publication and clears after a valid rename', async t => {
   const { api, sqlite, join } = await fixture(t);

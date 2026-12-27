@@ -6,6 +6,12 @@
   const batchSize = 512;
   const maxPending = 40_000;
   const offlineMessage = 'Нет соединения.';
+  const startGrace = 2000;
+
+  function readDraft(raw) {
+    const draft = raw?.rankingDraft;
+    return draft && Array.isArray(draft.events) && Number.isFinite(draft.clientTime) ? draft : null;
+  }
 
   function record(ranking, now, type, ...data) {
     if (!ranking) return;
@@ -51,11 +57,13 @@
     version: 'Не удалось обновить результат.',
     unverified: 'Результат не подтверждён.',
     rate_limit: 'Попробуй через несколько секунд.',
+    prejoin: 'Не удалось подтвердить действия до регистрации. Мурчики остались в игре.',
+    prejoin_claimed: 'Действия до регистрации уже привязаны к профилю.',
   };
   const errorText = error => error.detail || messages[error.message] || 'Рейтинг недоступен.';
   const format = new Intl.NumberFormat('ru-RU');
 
-  function mount({ transaction, readRanking, canSave }) {
+  function mount({ transaction, readRanking, readPending, canSave }) {
     const dialog = document.querySelector('#wx-ranking');
     const trigger = document.querySelector('#wx-ranking-open');
     const find = id => dialog.querySelector('#wx-ranking-' + id);
@@ -76,11 +84,44 @@
     let refreshTask;
     let timer;
     let syncWarning = '';
+    let skipHistory = false;
+    let preparing;
 
     function identity(ranking = readRanking()) {
       if (!ranking) input.value = '';
       if (ranking && input !== document.activeElement && !form.matches(':focus-within')) input.value = ranking.nickname;
-      submit.textContent = ranking ? 'Сменить ник' : 'Участвовать';
+      submit.textContent = ranking ? 'Сменить ник' : skipHistory ? 'Участвовать без переноса' : 'Участвовать';
+    }
+
+    function prepare() {
+      if (preparing) return preparing;
+      if (!api || !navigator.onLine || !navigator.locks || !canSave() || readRanking() || readPending()?.ticket) return;
+      preparing = navigator.locks.request('masya-ranking-ticket', async () => {
+        const sentAt = await transaction((state, _, now) => {
+          if (state.ranking || state.rankingDraft?.ticket) return null;
+          state.rankingDraft ??= { events: [], serverTime: 0, clientTime: now, lastEvent: 0, lastLocal: now };
+          return now;
+        }, { background: true });
+        if (sentAt === null) return;
+        const { ticket, serverTime } = await request('prejoin', { method: 'POST' });
+        if (typeof ticket !== 'string' || !Number.isSafeInteger(serverTime)) return;
+        await transaction(state => {
+          const draft = state.rankingDraft;
+          if (state.ranking || !draft || draft.ticket) return;
+          const firstClock = draft.clientTime;
+          draft.events = draft.events.filter(event => firstClock + event[0] >= sentAt - startGrace)
+            .map(([at, ...event]) => [serverTime + Math.max(0, firstClock + at - sentAt), ...event]);
+          draft.ticket = ticket;
+          draft.claimKey = Array.from(crypto.getRandomValues(new Uint8Array(32)),
+            byte => byte.toString(16).padStart(2, '0')).join('');
+          draft.serverTime = serverTime;
+          draft.clientTime = sentAt;
+          draft.lastEvent = draft.events.at(-1)?.[0] ?? serverTime;
+        }, { background: true });
+      }).catch(() => {
+        // Local play continues while the API is unavailable.
+      }).finally(() => { preparing = null; });
+      return preparing;
     }
 
     async function sync({ keepalive = false } = {}) {
@@ -233,8 +274,10 @@
         }
         render(publicResult.value, me, profile);
         if (ownResult.status === 'rejected') problem ||= errorText(ownResult.reason);
-        if (!problem && profile?.overflow) problem = 'Часть прогресса не попала в рейтинг.';
-        syncStatus.textContent = problem || syncWarning;
+        const latest = readRanking();
+        if (!problem && latest?.overflow) problem = 'Часть прогресса не попала в рейтинг.';
+        const importing = latest && latest.version < latest.prejoinThrough;
+        syncStatus.textContent = problem || syncWarning || (importing ? 'Переносим мурчики…' : '');
         retry.hidden = !problem;
       })().catch(error => {
         status.textContent = errorText(error);
@@ -255,28 +298,54 @@
       try {
         await navigator.locks.request('masya-ranking-profile', async () => {
           const current = readRanking();
+          if (!current && !skipHistory) await prepare();
+          const history = !current && !skipHistory && readPending()?.ticket
+            ? await transaction((state, settle, now) => {
+              const draft = state.rankingDraft;
+              if (!draft?.ticket) return;
+              settle(now);
+              if (draft.events.length && now > draft.lastLocal) record(draft, now, 'p');
+              return { ticket: draft.ticket, claimKey: draft.claimKey, events: draft.events.slice(0, batchSize) };
+            }, { background: true })
+            : undefined;
           const result = await request(current ? 'players/me' : 'players', {
             method: current ? 'PATCH' : 'POST',
             token: current?.token,
-            data: { nickname: name },
+            data: { nickname: name, history },
           });
           await transaction((state, settle, now) => {
             settle(now);
             if (!state.ranking) {
+              const accepted = state.rankingDraft;
               state.ranking = {
                 id: result.id, token: result.token, serverTime: result.serverTime, clientTime: now,
                 lastEvent: result.serverTime, lastLocal: now, version: 0, events: [],
               };
+              if (history && accepted?.ticket === history.ticket) {
+                Object.assign(state.ranking, {
+                  serverTime: accepted.serverTime, clientTime: accepted.clientTime,
+                  lastEvent: accepted.lastEvent, lastLocal: accepted.lastLocal,
+                  version: result.version, events: accepted.events.slice(result.version),
+                  prejoinThrough: accepted.events.length,
+                  overflow: accepted.overflow,
+                });
+              }
+              state.rankingDraft = null;
             }
             state.ranking.nickname = result.nickname;
           });
           if (!canSave()) throw new ApiError(507, 'storage');
           input.value = result.nickname;
+          skipHistory = false;
         });
         formStatus.textContent = 'Ник сохранён.';
         if (refreshTask) await refreshTask;
         await refresh();
       } catch (error) {
+        if (error.message === 'prejoin' || error.message === 'prejoin_claimed') {
+          skipHistory = true;
+          identity();
+        }
         formStatus.textContent = error.message === 'storage' ? 'Не удалось сохранить профиль.' : errorText(error);
       } finally {
         submit.disabled = false;
@@ -292,6 +361,7 @@
     dialog.addEventListener('close', () => trigger.focus({ preventScroll: true }));
     retry.addEventListener('click', refresh);
     addEventListener('online', async () => {
+      prepare();
       if (!dialog.open) {
         scheduleSync(0);
         return;
@@ -311,14 +381,18 @@
     });
     addEventListener('pagehide', () => { sync({ keepalive: true }).catch(() => {}); });
     setInterval(() => {
-      if (!document.hidden && document.hasFocus()) scheduleSync(0);
+      if (!document.hidden && document.hasFocus()) {
+        prepare();
+        scheduleSync(0);
+      }
     }, 30_000);
     setInterval(() => {
       if (dialog.open && !document.hidden) refresh();
     }, 45_000);
 
+    prepare();
     return { purchase: () => scheduleSync(3200) };
   }
 
-  globalThis.MasyaRanking = Object.freeze({ record, mount });
+  globalThis.MasyaRanking = Object.freeze({ record, readDraft, mount });
 })();
