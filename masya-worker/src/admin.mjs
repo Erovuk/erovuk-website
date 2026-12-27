@@ -11,7 +11,9 @@ const headers = {
   'Cache-Control': 'no-store',
   'Content-Security-Policy': "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   'Referrer-Policy': 'same-origin',
+  'Strict-Transport-Security': 'max-age=31536000',
   'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
   'X-Robots-Tag': 'noindex, nofollow',
 };
 
@@ -35,6 +37,10 @@ function sessionKey(env) {
   return crypto.subtle.importKey('raw', fromHex(env.ADMIN_SESSION_KEY), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 
+async function hash(value) {
+  return hex(await crypto.subtle.digest('SHA-256', encoder.encode(value)));
+}
+
 async function newSession(key) {
   const expiration = Math.floor(Date.now() / 1000) + sessionSeconds;
   const nonce = hex(crypto.getRandomValues(new Uint8Array(16)));
@@ -43,12 +49,18 @@ async function newSession(key) {
   return message + '.' + hex(signature);
 }
 
-async function hasSession(request, env) {
+async function activeSession(request, env) {
   const entry = request.headers.get('Cookie')?.split(';').map(part => part.trim())
     .find(part => part.startsWith(cookieName + '='));
-  const match = /^(\d{10})\.([a-f0-9]{32})\.([a-f0-9]{64})$/.exec(entry?.slice(cookieName.length + 1) ?? '');
-  if (!match || Number(match[1]) <= Math.floor(Date.now() / 1000)) return false;
-  return crypto.subtle.verify('HMAC', await sessionKey(env), fromHex(match[3]), encoder.encode('session:' + match[1] + '.' + match[2]));
+  const token = entry?.slice(cookieName.length + 1) ?? '';
+  const match = /^(\d{10})\.([a-f0-9]{32})\.([a-f0-9]{64})$/.exec(token);
+  const now = Math.floor(Date.now() / 1000);
+  if (!match || Number(match[1]) <= now) return null;
+  const valid = await crypto.subtle.verify('HMAC', await sessionKey(env), fromHex(match[3]), encoder.encode('session:' + match[1] + '.' + match[2]));
+  if (!valid) return null;
+  const digest = await hash(token);
+  const revoked = await env.DB.prepare('SELECT 1 FROM admin_session_revocations WHERE session_hash = ?').bind(digest).first();
+  return revoked ? null : { digest, expiresAt: Number(match[1]) };
 }
 
 async function readForm(request) {
@@ -79,7 +91,7 @@ async function login(request, env) {
   if (!keyFormat.test(supplied)) return respond(loginPage('Неверный ключ.'), 401);
   const key = await sessionKey(env);
   const expected = await crypto.subtle.sign('HMAC', key, encoder.encode('login:' + env.ADMIN_KEY_HASH));
-  const suppliedHash = hex(await crypto.subtle.digest('SHA-256', encoder.encode(supplied)));
+  const suppliedHash = await hash(supplied);
   const valid = await crypto.subtle.verify('HMAC', key, expected, encoder.encode('login:' + suppliedHash));
   if (!valid) return respond(loginPage('Неверный ключ.'), 401);
   return redirect('/', await newSession(key));
@@ -178,13 +190,20 @@ export default {
     }
     try {
       if (request.method === 'POST' && url.pathname === '/login') return await login(request, env);
-      const authenticated = await hasSession(request, env);
+      const session = await activeSession(request, env);
       if (request.method === 'GET' && url.pathname === '/') {
-        return authenticated ? await listPlayers(env, url) : respond(loginPage());
+        return session ? await listPlayers(env, url) : respond(loginPage());
       }
-      if (!authenticated) return respond(page('<h1>Доступ закрыт</h1><a href="/">Войти</a>'), 403);
+      if (!session) return respond(page('<h1>Доступ закрыт</h1><a href="/">Войти</a>'), 403);
       if (request.method === 'GET' && url.pathname === '/journal') return await listJournal(env, url);
-      if (request.method === 'POST' && url.pathname === '/logout') return redirect('/', '');
+      if (request.method === 'POST' && url.pathname === '/logout') {
+        await env.DB.batch([
+          env.DB.prepare('DELETE FROM admin_session_revocations WHERE expires_at <= ?').bind(Math.floor(Date.now() / 1000)),
+          env.DB.prepare('INSERT OR IGNORE INTO admin_session_revocations (session_hash, expires_at) VALUES (?, ?)')
+            .bind(session.digest, session.expiresAt),
+        ]);
+        return redirect('/', '');
+      }
       const [, resource, id, action, trailing] = url.pathname.split('/');
       if (request.method === 'POST' && resource === 'players' && playerId.test(id ?? '') &&
           (action === 'rename' || Object.hasOwn(moderationActions, action)) && trailing === undefined) {

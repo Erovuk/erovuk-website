@@ -5,6 +5,15 @@ import { DatabaseSync } from 'node:sqlite';
 import { moderateNickname } from '../src/nickname.mjs';
 import worker from '../src/index.mjs';
 
+test('public Worker refuses remote plaintext before routing and advertises HSTS on HTTPS', async t => {
+  const plaintext = await worker.fetch(new Request('http://api.example.test/api/health'), {}, {});
+  assert.equal(plaintext.status, 426);
+  const { api } = await fixture(t);
+  const response = await api('health', 'GET');
+  assert.equal(response.status, 200);
+  assert.equal(response.hsts, 'max-age=31536000');
+});
+
 test('normal names survive moderation without matching fragments inside surnames', () => {
   for (const name of ['Анна-2024', 'Иван Иванов', 'Кассандра', 'Хохлов', 'Scunthorpe', 'Dick Grayson',
     'Маша_RU', 'José-7', 'Игрок_42', 'Nadia Petrova', 'R2_D2', 'Adminov', '12']) {
@@ -65,7 +74,7 @@ async function fixture(t) {
     if (token) headers.Authorization = 'Bearer ' + token;
     const response = await worker.fetch(new Request('https://api.example.test/api/' + path,
       { method, headers, body: data && JSON.stringify(data) }), env, { waitUntil() {} });
-    return { status: response.status, ...(await response.json()) };
+    return { status: response.status, hsts: response.headers.get('Strict-Transport-Security'), ...(await response.json()) };
   };
   return { api, sqlite, join: nickname => api('players', 'POST', { nickname }) };
 }

@@ -253,11 +253,15 @@ async function route(request, env, context) {
 
 export default {
   async fetch(request, env, context) {
+    const url = new URL(request.url);
+    const isHttps = url.protocol === 'https:';
+    const isLocal = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (!isHttps && !isLocal) return json({ error: 'https_required' }, 426);
     const origin = request.headers.get('Origin');
     const allowed = env.ALLOWED_ORIGINS.split(',').map(entry => entry.trim());
-    if (origin && !allowed.includes(origin)) return json({ error: 'origin' }, 403);
     let response;
     try {
+      if (origin && !allowed.includes(origin)) throw new HttpError(403, 'origin');
       response = request.method === 'OPTIONS' ? new Response(null, { status: 204 }) : await route(request, env, context);
     } catch (error) {
       if (!(error instanceof HttpError)) console.error(error);
@@ -269,7 +273,11 @@ export default {
     // Cached responses may have immutable headers and are shared across allowed origins.
     const headers = new Headers(response.headers);
     headers.append('Vary', 'Origin');
-    if (origin) {
+    headers.set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+    headers.set('Referrer-Policy', 'no-referrer');
+    headers.set('X-Content-Type-Options', 'nosniff');
+    if (isHttps) headers.set('Strict-Transport-Security', 'max-age=31536000');
+    if (origin && allowed.includes(origin)) {
       headers.set('Access-Control-Allow-Origin', origin);
       headers.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
       headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');

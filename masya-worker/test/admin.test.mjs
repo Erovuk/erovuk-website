@@ -9,11 +9,13 @@ const key = 'a'.repeat(64);
 const fixtureId = '00000000-0000-0000-0000-000000000001';
 const schema = readFileSync(new URL('../migrations/0001_leaderboard.sql', import.meta.url), 'utf8');
 const moderation = readFileSync(new URL('../migrations/0002_nickname_moderation.sql', import.meta.url), 'utf8');
+const sessions = readFileSync(new URL('../migrations/0003_admin_sessions.sql', import.meta.url), 'utf8');
 
 async function fixture() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(schema);
   sqlite.exec(moderation);
+  sqlite.exec(sessions);
   sqlite.prepare(`
     INSERT INTO players (id, token_hash, nickname, balance, total_earned, state_json, created_at, updated_at, last_seen_at)
     VALUES (?, 'private-hash', '<Игрок>', 100, 120, '{}', 0, 0, 0)
@@ -29,12 +31,14 @@ async function fixture() {
         return {
           bind(...args) {
             return {
+              first: async () => statement.get(...args) ?? null,
               all: async () => ({ results: statement.all(...args) }),
               run: async () => ({ meta: statement.run(...args) }),
             };
           },
         };
       },
+      batch: async statements => Promise.all(statements.map(statement => statement.run())),
     },
   };
   return {
@@ -81,6 +85,8 @@ test('admin requires the owner key before showing players or accepting moderatio
   assert.match(html, /&lt;Игрок&gt;/);
   assert.doesNotMatch(html, /private-hash/);
   assert.equal(authenticated.headers.get('Cache-Control'), 'no-store');
+  assert.equal(authenticated.headers.get('X-Frame-Options'), 'DENY');
+  assert.match(authenticated.headers.get('Strict-Transport-Security'), /max-age=31536000/);
 
   const hidden = await db.request('/players/' + fixtureId + '/hide?q=' + fixtureId, post({}, session));
   assert.equal(hidden.status, 303);
@@ -97,6 +103,7 @@ test('admin requires the owner key before showing players or accepting moderatio
   assert.deepEqual(db.log().map(row => [row.action, row.actor]), [['hide', 'admin'], ['restore', 'admin'], ['rename', 'admin'], ['block', 'admin']]);
   assert.match(await (await db.request('/journal', { headers: { Cookie: session } })).text(), /Журнал модерации/);
   assert.match((await db.request('/logout', post({}, session))).headers.get('Set-Cookie'), /Max-Age=0/);
+  assert.equal((await db.request('/journal', { headers: { Cookie: session } })).status, 403);
 });
 
 test('missing credentials disable the admin', async t => {
