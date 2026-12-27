@@ -11,6 +11,7 @@ const schema = readFileSync(new URL('../migrations/0001_leaderboard.sql', import
 const moderation = readFileSync(new URL('../migrations/0002_nickname_moderation.sql', import.meta.url), 'utf8');
 const sessions = readFileSync(new URL('../migrations/0003_admin_sessions.sql', import.meta.url), 'utf8');
 const cleanup = readFileSync(new URL('../migrations/0004_profile_cleanup.sql', import.meta.url), 'utf8');
+const restore = readFileSync(new URL('../migrations/0005_restore_profile_cards.sql', import.meta.url), 'utf8');
 
 async function fixture() {
   const sqlite = new DatabaseSync(':memory:');
@@ -18,6 +19,7 @@ async function fixture() {
   sqlite.exec(moderation);
   sqlite.exec(sessions);
   sqlite.exec(cleanup);
+  sqlite.exec(restore);
   sqlite.prepare(`
     INSERT INTO players (id, token_hash, nickname, balance, total_earned, state_json, created_at, updated_at, last_seen_at)
     VALUES (?, 'private-hash', '<Игрок>', 100, 120, '{}', 0, 0, 0)
@@ -145,4 +147,40 @@ test('admin confirmation resets the selected player once and archives their card
   assert.equal(db.status(), 'blocked');
   assert.doesNotMatch(await (await db.request('/', { headers: { Cookie: session } })).text(), /&lt;Игрок&gt;/);
   assert.deepEqual(db.log().map(row => row.action), ['reset', 'delete']);
+});
+
+test('deleted cards can be found and restored without changing progress or lifting a previous block', async t => {
+  const db = await fixture();
+  t.after(db.close);
+  const login = await db.request('/login', post({ key }));
+  const session = login.headers.get('Set-Cookie').split(';')[0];
+  const selected = '/players/' + fixtureId;
+  const archive = () => db.request('/archive?q=' + fixtureId, { headers: { Cookie: session } });
+  const remove = () => db.request(selected + '/delete', post({ confirm: 'yes', epoch: 0 }, session));
+  const recover = deletedAt => db.request(selected + '/restore-card', post({ deletedAt }, session));
+  await remove();
+  const when = db.progress().deleted_at;
+  const archived = await (await archive()).text();
+  assert.match(archived, /&lt;Игрок&gt;/);
+  assert.match(archived, /Восстановить карточку/);
+  assert.equal((await db.request('/archive')).status, 403);
+  assert.equal((await db.request(selected + '/restore-card', post({ deletedAt: when }))).status, 403);
+  assert.match((await recover(when - 1)).headers.get('Location'), /notice=unchanged/);
+  assert.equal(db.status(), 'blocked');
+
+  assert.match((await recover(when)).headers.get('Location'), /notice=card_restored/);
+  assert.equal(db.progress().deleted_at, null);
+  assert.equal(db.status(), 'active');
+  assert.equal(db.player().balance, 100);
+  assert.doesNotMatch(await (await archive()).text(), /&lt;Игрок&gt;/);
+  await db.request(selected + '/block', post({}, session));
+  await remove();
+  await recover(db.progress().deleted_at);
+  assert.equal(db.progress().deleted_at, null);
+  assert.equal(db.status(), 'blocked');
+  const players = await db.request('/', { headers: { Cookie: session } });
+  assert.match(await players.text(), /Разблокировать/);
+  await db.request(selected + '/unblock', post({}, session));
+  assert.equal(db.status(), 'hidden');
+  assert.deepEqual(db.log().map(row => row.action), ['delete', 'restore_card', 'block', 'delete', 'restore_card', 'unblock']);
 });

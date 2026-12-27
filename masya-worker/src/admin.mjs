@@ -114,25 +114,26 @@ function listUrl(selected, number = selected.number, notice, path = '/') {
   return params.size ? path + '?' + params.toString() : path;
 }
 
-async function listPlayers(env, url) {
+async function listPlayers(env, url, archived = false) {
   const selected = selection(url);
   const { query, number } = selected;
+  const path = archived ? '/archive' : '/';
   const { results } = await env.DB.prepare(`
-    SELECT id, nickname, balance, total_earned, last_seen_at, status, nickname_review,
+    SELECT id, nickname, balance, total_earned, last_seen_at, status, nickname_review, deleted_at,
       (SELECT COUNT(*) FROM suspicious_progress
        WHERE player_id = players.id AND minute >= ?) AS flags,
       (SELECT COUNT(*) FROM nickname_reports
        WHERE player_id = players.id AND nickname_revision = players.nickname_revision) AS reports
     FROM players
-    WHERE deleted_at IS NULL AND (? = '' OR instr(lower(nickname), lower(?)) > 0 OR id = ?)
-    ORDER BY balance DESC, created_at, id
+    WHERE deleted_at IS ${archived ? 'NOT NULL' : 'NULL'} AND (? = '' OR instr(lower(nickname), lower(?)) > 0 OR id = ?)
+    ORDER BY ${archived ? 'deleted_at DESC, id' : 'balance DESC, created_at, id'}
     LIMIT ? OFFSET ?
   `).bind(Math.floor(Date.now() / 60000) - 7 * 24 * 60, query, query, query.toLowerCase(), perPage + 1, (number - 1) * perPage).all();
 
   return respond(playersPage({
-    rows: results.slice(0, perPage), query, number, notice: url.searchParams.get('notice'),
-    previous: number > 1 ? listUrl(selected, number - 1) : '',
-    next: results.length > perPage ? listUrl(selected, number + 1) : '',
+    rows: results.slice(0, perPage), query, number, notice: url.searchParams.get('notice'), archived, path,
+    previous: number > 1 ? listUrl(selected, number - 1, null, path) : '',
+    next: results.length > perPage ? listUrl(selected, number + 1, null, path) : '',
     queryString: listUrl(selected).slice(1),
   }));
 }
@@ -186,6 +187,27 @@ async function profileAction(request, env, url, id, action) {
   return redirect(listUrl(selected, selected.number, result.meta.changes ? action : 'unchanged'));
 }
 
+async function restoreCard(request, env, url, id) {
+  const selected = selection(url);
+  const value = (await readForm(request)).get('deletedAt') ?? '';
+  const deletedAt = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(deletedAt) || deletedAt <= 0) {
+    return redirect(listUrl(selected, selected.number, 'unchanged', '/archive'));
+  }
+  const result = await env.DB.prepare(`
+    UPDATE players
+    SET status = COALESCE((
+      SELECT old_status FROM moderation_log
+      WHERE player_id = players.id AND action = 'delete' AND old_status IN ('active', 'hidden', 'blocked')
+      ORDER BY id DESC LIMIT 1
+    ), 'hidden'), deleted_at = NULL
+    WHERE id = ? AND deleted_at = ?
+  `).bind(id, deletedAt).run();
+  return redirect(result.meta.changes
+    ? listUrl({ query: id }, 1, 'card_restored')
+    : listUrl(selected, selected.number, 'unchanged', '/archive'));
+}
+
 async function moderate(request, env, url, id, action) {
   const selected = selection(url);
   let result;
@@ -225,6 +247,7 @@ export default {
       }
       if (!session) return respond(page('<h1>Доступ закрыт</h1><a href="/">Войти</a>'), 403);
       if (request.method === 'GET' && url.pathname === '/journal') return await listJournal(env, url);
+      if (request.method === 'GET' && url.pathname === '/archive') return await listPlayers(env, url, true);
       if (request.method === 'POST' && url.pathname === '/logout') {
         await env.DB.batch([
           env.DB.prepare('DELETE FROM admin_session_revocations WHERE expires_at <= ?').bind(Math.floor(Date.now() / 1000)),
@@ -235,6 +258,7 @@ export default {
       }
       const [, resource, id, action, trailing] = url.pathname.split('/');
       if (resource === 'players' && playerId.test(id ?? '') && trailing === undefined) {
+        if (request.method === 'POST' && action === 'restore-card') return await restoreCard(request, env, url, id);
         if ((request.method === 'GET' || request.method === 'POST') && (action === 'reset' || action === 'delete')) {
           return await profileAction(request, env, url, id, action);
         }

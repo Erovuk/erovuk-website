@@ -8,10 +8,10 @@ const feedback = {
   hidden: 'Игрок скрыт из рейтинга.', active: 'Игрок возвращён в рейтинг.',
   blocked: 'Участие игрока заблокировано.', unblocked: 'Блокировка снята. Игрок остаётся скрытым.',
   renamed: 'Ник изменён.', unchanged: 'Изменений нет.',
-  reset: 'Прогресс игрока сброшен.', delete: 'Карточка удалена из списка.',
+  reset: 'Прогресс игрока сброшен.', delete: 'Карточка перемещена в удалённые.', card_restored: 'Карточка восстановлена.',
 };
 const actions = { rename: 'Смена ника', hide: 'Скрытие', restore: 'Возврат', block: 'Блокировка', unblock: 'Разблокировка',
-  quarantine: 'Ник скрыт по итогам проверки', reset: 'Сброс прогресса', delete: 'Удаление карточки' };
+  quarantine: 'Ник скрыт по итогам проверки', reset: 'Сброс прогресса', delete: 'Удаление карточки', restore_card: 'Восстановление карточки' };
 const actors = { player: 'Игрок', admin: 'Администратор', audit: 'Проверка базы' };
 const escape = value => String(value).replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -40,23 +40,31 @@ export function loginPage(error = '') {
     ${error ? '<p role="alert">' + escape(error) + '</p>' : ''}`, true);
 }
 
-function playerRow(player, queryString) {
+function playerRow(player, queryString, archived) {
   const control = (action, label) => `
     <form method="post" action="/players/${escape(player.id)}/${action}${escape(queryString)}">
       <button class="${action}" type="submit" aria-label="${label} ${escape(player.nickname)}">${label}</button>
     </form>`;
-  let buttons = '';
-  if (player.status === 'active') buttons += control('hide', 'Скрыть');
-  if (player.status === 'hidden' && !player.nickname_review) buttons += control('restore', 'Вернуть');
-  buttons += player.status === 'blocked' ? control('unblock', 'Разблокировать') : control('block', 'Заблокировать');
   const profileLink = (action, label) => '<a href="/players/' + escape(player.id) + '/' + action + escape(queryString) + '">' + label + '</a>';
-  return `<tr>
+  const info = `<tr>
     <td><strong>${escape(player.nickname)}</strong><small>${escape(player.id)}</small></td>
     <td class="numeric">${numbers.format(player.balance)}</td>
     <td class="numeric">${numbers.format(player.total_earned)}</td>
     <td class="numeric">${numbers.format(player.flags)}</td>
     <td class="numeric">${numbers.format(player.reports)}</td>
-    <td>${dates.format(player.last_seen_at)}</td>
+    <td>${dates.format(archived ? player.deleted_at : player.last_seen_at)}</td>`;
+  if (archived) {
+    return info + `<td>Удалён</td><td>
+      <form method="post" action="/players/${escape(player.id)}/restore-card${escape(queryString)}">
+        <input type="hidden" name="deletedAt" value="${escape(player.deleted_at)}">
+        <button type="submit" class="restore">Восстановить карточку</button>
+      </form></td></tr>`;
+  }
+  let buttons = '';
+  if (player.status === 'active') buttons += control('hide', 'Скрыть');
+  if (player.status === 'hidden' && !player.nickname_review) buttons += control('restore', 'Вернуть');
+  buttons += player.status === 'blocked' ? control('unblock', 'Разблокировать') : control('block', 'Заблокировать');
+  return info + `
     <td>${escape(statuses[player.nickname_review && player.status === 'active' ? 'hidden' : player.status] ?? '—')}
       ${player.nickname_review ? '<small>Ник на проверке</small>' : ''}</td>
     <td><div class="row-actions">${buttons}</div><details><summary>Сменить ник</summary>
@@ -84,7 +92,7 @@ export function confirmProfileAction(action, player, path, back) {
     </form>`);
 }
 
-export function playersPage({ rows, query, number, notice, previous, next, queryString }) {
+export function playersPage({ rows, query, number, notice, previous, next, queryString, archived, path }) {
   const message = Object.hasOwn(feedback, notice) ? feedback[notice] : '';
   const table = rows.length ? `
     <div class="table-wrap" tabindex="0" role="region" aria-label="Список игроков">
@@ -92,18 +100,20 @@ export function playersPage({ rows, query, number, notice, previous, next, query
         <thead><tr>
           <th scope="col">Игрок</th><th scope="col" class="numeric">Баланс</th><th scope="col" class="numeric">Заработано</th>
           <th scope="col" class="numeric">Отметки за 7 дней</th><th scope="col" class="numeric">Жалобы на ник</th>
-          <th scope="col">Был (UTC)</th><th scope="col">Статус</th><th scope="col">Действие</th>
+          <th scope="col">${archived ? 'Удалён (UTC)' : 'Был (UTC)'}</th><th scope="col">Статус</th><th scope="col">Действие</th>
         </tr></thead>
-        <tbody>${rows.map(player => playerRow(player, queryString)).join('')}</tbody>
+        <tbody>${rows.map(player => playerRow(player, queryString, archived)).join('')}</tbody>
       </table>
-    </div>` : `<p class="empty">${query ? 'Игроки не найдены.' : 'Пока нет игроков.'}</p>`;
-  return page(`<header><h1>Управление рейтингом Маси</h1>
-      <div class="row-actions"><a href="/journal">Журнал</a><form method="post" action="/logout"><button type="submit" class="quiet">Выйти</button></form></div>
+    </div>` : `<p class="empty">${query ? 'Игроки не найдены.' : archived ? 'Нет удалённых карточек.' : 'Пока нет игроков.'}</p>`;
+  return page(`<header><h1>${archived ? 'Удалённые карточки' : 'Управление рейтингом Маси'}</h1>
+      <div class="row-actions">
+        ${archived ? '<a href="/">К списку игроков</a>' : '<a href="/archive">Удалённые карточки</a>'}
+        <a href="/journal">Журнал</a><form method="post" action="/logout"><button type="submit" class="quiet">Выйти</button></form></div>
     </header>
-    <form method="get" action="/" class="search">
+    <form method="get" action="${escape(path)}" class="search">
       <label for="q">Ник или ID игрока</label>
       <div><input id="q" name="q" type="search" maxlength="64" value="${escape(query)}" autocomplete="off">
-      <button type="submit">Найти</button>${query ? '<a href="/">Сбросить</a>' : ''}</div>
+      <button type="submit">Найти</button>${query ? '<a href="' + escape(path) + '">Сбросить</a>' : ''}</div>
     </form>
     ${message ? '<p role="status">' + escape(message) + '</p>' : ''}
     ${table}
