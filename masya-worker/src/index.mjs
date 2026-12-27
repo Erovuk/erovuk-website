@@ -1,9 +1,13 @@
 import { initialState, InvalidProgress, maxEvents, replay } from './progress.mjs';
+import { moderateNickname, nicknameMessages } from './nickname.mjs';
 
 const bodyLimit = 32 * 1024;
+const day = 86400_000;
 const tokenPattern = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([0-9a-f]{64})$/;
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const visible = "status = 'active' AND nickname_review IS NULL";
 const publicFields = 'id, nickname, balance';
-const privateFields = publicFields + ', total_earned, state_json, save_version, created_at, updated_at, last_seen_at, status';
+const privateFields = publicFields + ', total_earned, state_json, save_version, created_at, updated_at, last_seen_at, status, nickname_revision, nickname_changed_at, nickname_review';
 
 class HttpError extends Error {
   constructor(status, code) {
@@ -44,21 +48,10 @@ async function body(request) {
   }
 }
 
-const homoglyphs = Object.fromEntries([...('авсенкортухіѕ')].map((letter, i) => [letter, 'abcehkoptyxis'[i]]));
-const reserved = /admin|moderator|support|official|erovuk|админ|модератор|поддержка|официал|владелец|команда|еровук/u;
-
 function nickname(value) {
-  if (typeof value !== 'string') throw new HttpError(400, 'nickname');
-  const name = value.normalize('NFKC').trim().replace(/ +/g, ' ');
-  const length = [...name].length;
-  if (length < 2 || length > 24 ||
-      !/^[\p{Script=Latin}\p{Script=Cyrillic}0-9 _.-]+$/u.test(name) ||
-      !/[\p{L}0-9]/u.test(name)) throw new HttpError(400, 'nickname');
-  const plain = name.toLowerCase().normalize('NFD').replace(/[^\p{L}0-9]/gu, '');
-  const similar = [...plain].map(letter => homoglyphs[letter] || letter).join('')
-    .replace(/[013457]/g, digit => ({ 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't' })[digit]);
-  if (reserved.test(plain) || reserved.test(similar)) throw new HttpError(400, 'nickname_reserved');
-  return name;
+  const result = moderateNickname(value);
+  if (result.error) throw new HttpError(400, result.error);
+  return result.nickname;
 }
 
 const hex = bytes => Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('');
@@ -90,6 +83,7 @@ function view(player) {
     balance: player.balance,
     totalEarned: player.total_earned,
     version: player.save_version,
+    nicknameNeedsChange: player.nickname_review !== null,
   };
 }
 
@@ -101,15 +95,61 @@ async function markSeen(db, player, now) {
 }
 
 async function rank(db, player) {
-  if (player.status !== 'active') return null;
+  if (player.status !== 'active' || player.nickname_review !== null) return null;
   const row = await db.prepare(`
     SELECT
-      (SELECT COUNT(*) FROM players WHERE status = 'active' AND balance > ?)
-      + (SELECT COUNT(*) FROM players WHERE status = 'active' AND balance = ? AND created_at < ?)
-      + (SELECT COUNT(*) FROM players WHERE status = 'active' AND balance = ? AND created_at = ? AND id < ?)
+      (SELECT COUNT(*) FROM players WHERE ${visible} AND balance > ?)
+      + (SELECT COUNT(*) FROM players WHERE ${visible} AND balance = ? AND created_at < ?)
+      + (SELECT COUNT(*) FROM players WHERE ${visible} AND balance = ? AND created_at = ? AND id < ?)
       + 1 AS place
   `).bind(player.balance, player.balance, player.created_at, player.balance, player.created_at, player.id).first();
   return row.place;
+}
+
+async function rename(request, db, player, now) {
+  const name = nickname((await body(request)).nickname);
+  if (name === player.nickname && player.nickname_review === null) return json(view(player));
+  const changed = await db.prepare(`
+    UPDATE players
+    SET nickname = ?, nickname_review = NULL, nickname_revision = nickname_revision + 1,
+        nickname_changed_at = ?, last_seen_at = MAX(last_seen_at, ?)
+    WHERE id = ? AND status != 'blocked' AND nickname_revision = ? AND nickname_changed_at <= ?
+  `).bind(name, now, now, player.id, player.nickname_revision, now - day).run();
+  if (!changed.meta.changes) {
+    const latest = await db.prepare('SELECT ' + privateFields + ' FROM players WHERE id = ?').bind(player.id).first();
+    if (!latest || latest.status === 'blocked') throw new HttpError(403, 'blocked');
+    if (latest.nickname === name && latest.nickname_review === null) return json(view(latest));
+    if (latest.nickname_changed_at > now - day) {
+      return json({ error: 'nickname_cooldown', message: 'Ник можно менять раз в 24 часа.', retryAt: latest.nickname_changed_at + day }, 409);
+    }
+    throw new HttpError(409, 'changed');
+  }
+  return json({ ...view(player), nickname: name, nicknameNeedsChange: false });
+}
+
+async function reportNickname(request, db, reporter, now) {
+  const { playerId, revision } = await body(request);
+  if (typeof playerId !== 'string' || !uuid.test(playerId) || playerId === reporter.id ||
+      !Number.isSafeInteger(revision) || revision < 0) throw new HttpError(400, 'nickname_report_invalid');
+  const inserted = await db.prepare(`
+    INSERT INTO nickname_reports (reporter_id, player_id, nickname_revision, nickname, reported_at)
+    SELECT ?, id, nickname_revision, nickname, ? FROM players
+    WHERE id = ? AND nickname_revision = ? AND ${visible}
+      AND EXISTS (SELECT 1 FROM players WHERE id = ? AND status != 'blocked')
+      AND (SELECT COUNT(*) FROM nickname_reports WHERE reporter_id = ? AND reported_at > ?) < 5
+    ON CONFLICT (reporter_id, player_id, nickname_revision) DO NOTHING
+  `).bind(reporter.id, now, playerId, revision, reporter.id, reporter.id, now - day).run();
+  if (inserted.meta.changes) return json({ reported: true }, 201);
+
+  const duplicate = await db.prepare(`
+    SELECT 1 FROM nickname_reports WHERE reporter_id = ? AND player_id = ? AND nickname_revision = ?
+  `).bind(reporter.id, playerId, revision).first();
+  if (duplicate) return json({ reported: true });
+  const current = await db.prepare(`
+    SELECT 1 FROM players WHERE id = ? AND nickname_revision = ? AND ${visible}
+  `).bind(playerId, revision).first();
+  if (!current) throw new HttpError(409, 'nickname_report_stale');
+  throw new HttpError(429, 'nickname_report_limit');
 }
 
 async function logProgress(db, id, now, reason) {
@@ -177,11 +217,11 @@ async function route(request, env, context) {
     }
     case 'GET /api/leaderboard': {
       const cache = globalThis.caches?.default;
-      const key = new Request(new URL('/api/leaderboard', request.url));
+      const key = new Request(new URL('/api/leaderboard?schema=2', request.url));
       const saved = await cache?.match(key);
       if (saved) return saved;
       const { results } = await env.DB.prepare(`
-        SELECT ${publicFields} FROM players WHERE status = 'active'
+        SELECT ${publicFields}, nickname_revision AS nicknameRevision FROM players WHERE ${visible}
         ORDER BY balance DESC, created_at, id LIMIT 100
       `).all();
       const response = json({ players: results.map((player, index) => ({ ...player, place: index + 1 })) });
@@ -194,16 +234,11 @@ async function route(request, env, context) {
       await markSeen(env.DB, player, now);
       return json(view(player));
     }
-    case 'PATCH /api/players/me': {
-      const player = await authorize(request, env);
-      const name = nickname((await body(request)).nickname);
-      const changed = await env.DB.prepare(`
-        UPDATE players SET nickname = ?, last_seen_at = MAX(last_seen_at, ?)
-        WHERE id = ? AND status != 'blocked'
-      `).bind(name, now, player.id).run();
-      if (!changed.meta.changes) throw new HttpError(403, 'blocked');
-      return json({ ...view(player), nickname: name });
-    }
+    case 'PATCH /api/players/me':
+      return rename(request, env.DB, await authorize(request, env), now);
+    case 'POST /api/nickname-reports':
+      await limit(env.NICKNAME_REPORT_LIMIT, ip);
+      return reportNickname(request, env.DB, await authorize(request, env), now);
     case 'GET /api/leaderboard/me': {
       const player = await authorize(request, env);
       await markSeen(env.DB, player, now);
@@ -226,8 +261,10 @@ export default {
       response = request.method === 'OPTIONS' ? new Response(null, { status: 204 }) : await route(request, env, context);
     } catch (error) {
       if (!(error instanceof HttpError)) console.error(error);
-      response = error instanceof HttpError ? json({ error: error.message }, error.status) : json({ error: 'unavailable' }, 503);
-      if (response.status === 429) response.headers.set('Retry-After', '5');
+      response = error instanceof HttpError
+        ? json({ error: error.message, message: nicknameMessages[error.message] }, error.status)
+        : json({ error: 'unavailable' }, 503);
+      if (response.status === 429 && error.message !== 'nickname_report_limit') response.headers.set('Retry-After', '5');
     }
     // Cached responses may have immutable headers and are shared across allowed origins.
     const headers = new Headers(response.headers);

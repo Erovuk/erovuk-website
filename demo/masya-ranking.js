@@ -20,9 +20,10 @@
   }
 
   class ApiError extends Error {
-    constructor(status, code) {
+    constructor(status, code, detail) {
       super(code);
       this.status = status;
+      this.detail = detail;
     }
   }
 
@@ -35,20 +36,23 @@
       signal: keepalive ? undefined : AbortSignal.timeout(10_000),
     });
     const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new ApiError(response.status, result.error);
+    if (!response.ok) throw new ApiError(response.status, result.error, result.message);
     return result;
   }
 
   const messages = {
-    nickname: 'Нужен ник из 2–24 символов. Допустимы кириллица, латиница, цифры, пробел, точка, дефис и подчёркивание.',
+    nickname: 'Нужен ник из 2–24 символов. Допустимы кириллица, латиница, цифры, пробел, дефис и подчёркивание.',
     nickname_reserved: 'Выбери другой ник.',
+    nickname_report_invalid: 'Не удалось отправить жалобу.',
+    nickname_report_stale: 'Этот ник уже изменился или скрыт.',
+    nickname_report_limit: 'На сегодня лимит жалоб исчерпан.',
     token: 'Не удалось открыть профиль.',
     blocked: 'Профиль заблокирован.',
     version: 'Не удалось обновить результат.',
     unverified: 'Результат не подтверждён.',
     rate_limit: 'Попробуй через несколько секунд.',
   };
-  const errorText = error => messages[error.message] || 'Рейтинг недоступен.';
+  const errorText = error => error.detail || messages[error.message] || 'Рейтинг недоступен.';
   const format = new Intl.NumberFormat('ru-RU');
 
   function mount({ transaction, readRanking, canSave }) {
@@ -64,7 +68,11 @@
     const input = find('nickname');
     const submit = find('submit');
     const formStatus = find('form-status');
+    const reportHead = find('report-head');
+    const reportStatus = find('report-status');
+    const nicknameReview = find('nickname-review');
     const retry = find('retry');
+    const reports = new Set();
     let refreshTask;
     let timer;
     let syncWarning = '';
@@ -128,8 +136,38 @@
       }, delay);
     }
 
-    function render(data, me) {
+    function reportButton(entry, profile) {
+      const button = document.createElement('button');
+      const key = entry.id + ':' + entry.nicknameRevision;
+      button.type = 'button';
+      button.className = 'wx-ranking-button wx-ranking-report';
+      button.textContent = reports.has(key) ? '✓' : '⚑';
+      button.disabled = reports.has(key);
+      button.setAttribute('aria-label', 'Пожаловаться на ник ' + entry.nickname);
+      button.title = 'Пожаловаться на ник';
+      button.addEventListener('click', async () => {
+        reports.add(key);
+        button.disabled = true;
+        try {
+          await request('nickname-reports', {
+            method: 'POST', token: profile.token,
+            data: { playerId: entry.id, revision: entry.nicknameRevision },
+          });
+          button.textContent = '✓';
+          reportStatus.textContent = 'Жалоба отправлена.';
+        } catch (error) {
+          reports.delete(key);
+          button.disabled = false;
+          reportStatus.textContent = errorText(error);
+        }
+      });
+      return button;
+    }
+
+    function render(data, me, profile) {
       const rows = document.createDocumentFragment();
+      const canReport = !!(me && profile);
+      reportHead.hidden = !canReport;
       for (const entry of data.players) {
         const row = document.createElement('tr');
         if (entry.place <= 3) row.classList.add('wx-ranking-medal-' + entry.place);
@@ -138,12 +176,17 @@
           const cell = row.insertCell();
           cell.textContent = text;
         }
+        if (canReport) {
+          const actions = row.insertCell();
+          if (entry.id !== me.id && Number.isSafeInteger(entry.nicknameRevision)) actions.append(reportButton(entry, profile));
+        }
         rows.append(row);
       }
       list.replaceChildren(rows);
       table.hidden = !data.players.length;
       status.textContent = data.players.length ? '' : 'Пока нет участников.';
       own.hidden = !me;
+      nicknameReview.textContent = me?.nicknameNeedsChange ? 'Смени ник, чтобы снова появиться в рейтинге.' : '';
       own.textContent = me ? (
         (me.place === null ? 'Место скрыто' : 'Твоё место: ' + format.format(me.place)) +
         ' · Мурчики: ' + format.format(me.balance)
@@ -181,7 +224,14 @@
         ]);
         if (publicResult.status === 'rejected') throw publicResult.reason;
         const me = ownResult.status === 'fulfilled' ? ownResult.value : null;
-        render(publicResult.value, me);
+        if (me && profile && me.nickname !== profile.nickname) {
+          await transaction(state => {
+            const current = state.ranking;
+            if (current?.token === profile.token && current.nickname === profile.nickname) current.nickname = me.nickname;
+          }, { background: true });
+          identity();
+        }
+        render(publicResult.value, me, profile);
         if (ownResult.status === 'rejected') problem ||= errorText(ownResult.reason);
         if (!problem && profile?.overflow) problem = 'Часть прогресса не попала в рейтинг.';
         syncStatus.textContent = problem || syncWarning;

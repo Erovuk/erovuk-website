@@ -44,7 +44,7 @@ test('live Worker and local D1 handle identity, rank, tampering and replays', { 
 
   const board = await api('leaderboard');
   assert.ok(board.players.length <= 100);
-  for (const row of board.players) assert.deepEqual(Object.keys(row).sort(), ['balance', 'id', 'nickname', 'place']);
+  for (const row of board.players) assert.deepEqual(Object.keys(row).sort(), ['balance', 'id', 'nickname', 'nicknameRevision', 'place']);
   assert.ok(board.players.every((row, i) => row.place === i + 1 &&
     (!i || row.balance <= board.players[i - 1].balance)));
 });

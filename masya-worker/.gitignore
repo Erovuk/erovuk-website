@@ -2,3 +2,5 @@ node_modules/
 .wrangler/
 .dev.vars*
 .env*
+nickname-snapshot.json
+nickname-audit.sql

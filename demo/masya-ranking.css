@@ -22,8 +22,11 @@ html[data-wx-motion="off"] .wx-ranking[open]{animation:none}
 .wx-ranking table{width:100%;table-layout:fixed;border-collapse:collapse;font:400 .82rem/1.4 var(--wx-mono)}
 .wx-ranking th,.wx-ranking td{text-align:left;padding:7px 5px;border-bottom:1px solid #435b66;overflow-wrap:anywhere}
 .wx-ranking th:first-child{width:4.2em;white-space:nowrap}
-.wx-ranking th:last-child{width:38%;text-align:right}
-.wx-ranking td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.wx-ranking th:nth-child(3){width:38%;text-align:right}
+.wx-ranking td:nth-child(3){text-align:right;font-variant-numeric:tabular-nums}
+.wx-ranking #wx-ranking-report-head{width:2.6rem}
+.wx-ranking-report{min-width:28px;min-height:28px;padding:0 4px;font-size:1rem}
+.wx-ranking-report:disabled{opacity:.55;cursor:default}
 .wx-ranking-medal-1{color:#ffd77c}
 .wx-ranking-medal-2{color:#d8e7f2}
 .wx-ranking-medal-3{color:#eca877}

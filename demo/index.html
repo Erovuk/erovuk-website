@@ -307,6 +307,7 @@ window.wxPageScale=()=>parseFloat(getComputedStyle(document.body).zoom)||1;
     </div>
     <p id="wx-ranking-own" class="wx-ranking-summary" hidden></p>
     <form id="wx-ranking-form">
+      <p id="wx-ranking-nickname-review" role="status"></p>
       <div class="wx-ranking-controls">
         <label>Никнейм <input id="wx-ranking-nickname" required minlength="2" maxlength="24" autocomplete="off"></label>
         <button type="submit" class="wx-ranking-button" id="wx-ranking-submit">Участвовать</button>
@@ -315,9 +316,10 @@ window.wxPageScale=()=>parseFloat(getComputedStyle(document.body).zoom)||1;
     </form>
     <p role="status" id="wx-ranking-status"></p>
     <p role="status" id="wx-ranking-sync-status"></p>
+    <p role="status" id="wx-ranking-report-status"></p>
     <button type="button" class="wx-ranking-button" id="wx-ranking-retry" hidden>Повторить</button>
     <table id="wx-ranking-table" hidden>
-      <thead><tr><th scope="col">Место</th><th scope="col">Ник</th><th scope="col">Мурчики</th></tr></thead>
+      <thead><tr><th scope="col">Место</th><th scope="col">Ник</th><th scope="col">Мурчики</th><th id="wx-ranking-report-head" scope="col" aria-label="Жалоба на ник" hidden></th></tr></thead>
       <tbody></tbody>
     </table>
   </div>

@@ -8,10 +8,12 @@ const origin = 'https://admin.example.test';
 const key = 'a'.repeat(64);
 const fixtureId = '00000000-0000-0000-0000-000000000001';
 const schema = readFileSync(new URL('../migrations/0001_leaderboard.sql', import.meta.url), 'utf8');
+const moderation = readFileSync(new URL('../migrations/0002_nickname_moderation.sql', import.meta.url), 'utf8');
 
 async function fixture() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(schema);
+  sqlite.exec(moderation);
   sqlite.prepare(`
     INSERT INTO players (id, token_hash, nickname, balance, total_earned, state_json, created_at, updated_at, last_seen_at)
     VALUES (?, 'private-hash', '<Игрок>', 100, 120, '{}', 0, 0, 0)
@@ -39,6 +41,8 @@ async function fixture() {
     env,
     request: (path, init) => admin.fetch(new Request(origin + path, init), env),
     status: () => sqlite.prepare('SELECT status FROM players WHERE id=?').get(fixtureId).status,
+    player: () => sqlite.prepare('SELECT nickname, nickname_revision, balance, total_earned FROM players WHERE id=?').get(fixtureId),
+    log: () => sqlite.prepare('SELECT action, actor FROM moderation_log ORDER BY id').all(),
     close: () => sqlite.close(),
   };
 }
@@ -84,6 +88,14 @@ test('admin requires the owner key before showing players or accepting moderatio
   assert.equal(db.status(), 'hidden');
   assert.equal((await db.request('/players/' + fixtureId + '/restore', post({}, session))).status, 303);
   assert.equal(db.status(), 'active');
+  assert.match((await db.request('/players/' + fixtureId + '/rename', post({ nickname: 'аdm1n' }, session))).headers.get('Location'), /nickname_reserved/);
+  assert.equal(db.player().nickname, '<Игрок>');
+  assert.match((await db.request('/players/' + fixtureId + '/rename', post({ nickname: 'Новый ник' }, session))).headers.get('Location'), /renamed/);
+  assert.deepEqual({ ...db.player() }, { nickname: 'Новый ник', nickname_revision: 1, balance: 100, total_earned: 120 });
+  assert.match((await db.request('/players/' + fixtureId + '/block', post({}, session))).headers.get('Location'), /blocked/);
+  assert.equal(db.status(), 'blocked');
+  assert.deepEqual(db.log().map(row => [row.action, row.actor]), [['hide', 'admin'], ['restore', 'admin'], ['rename', 'admin'], ['block', 'admin']]);
+  assert.match(await (await db.request('/journal', { headers: { Cookie: session } })).text(), /Журнал модерации/);
   assert.match((await db.request('/logout', post({}, session))).headers.get('Set-Cookie'), /Max-Age=0/);
 });
 

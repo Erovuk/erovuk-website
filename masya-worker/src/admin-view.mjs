@@ -1,7 +1,16 @@
+import { nicknameMessages } from './nickname.mjs';
+
 const numbers = new Intl.NumberFormat('ru-RU');
 const dates = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
 const statuses = { active: 'В рейтинге', hidden: 'Скрыт', blocked: 'Заблокирован' };
-const feedback = { hidden: 'Игрок скрыт из рейтинга.', active: 'Игрок возвращён в рейтинг.', unchanged: 'Статус игрока уже изменился.' };
+const feedback = {
+  ...nicknameMessages,
+  hidden: 'Игрок скрыт из рейтинга.', active: 'Игрок возвращён в рейтинг.',
+  blocked: 'Участие игрока заблокировано.', unblocked: 'Блокировка снята. Игрок остаётся скрытым.',
+  renamed: 'Ник изменён.', unchanged: 'Изменений нет.',
+};
+const actions = { rename: 'Смена ника', hide: 'Скрытие', restore: 'Возврат', block: 'Блокировка', unblock: 'Разблокировка', quarantine: 'Ник скрыт по итогам проверки' };
+const actors = { player: 'Игрок', admin: 'Администратор', audit: 'Проверка базы' };
 const escape = value => String(value).replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
@@ -30,19 +39,29 @@ export function loginPage(error = '') {
 }
 
 function playerRow(player, queryString) {
-  const action = player.status === 'active' ? 'hide' : 'restore';
-  const label = action === 'hide' ? 'Скрыть' : 'Вернуть';
-  const button = player.status !== 'blocked' ? `
+  const control = (action, label) => `
     <form method="post" action="/players/${escape(player.id)}/${action}${escape(queryString)}">
       <button class="${action}" type="submit" aria-label="${label} ${escape(player.nickname)}">${label}</button>
-    </form>` : '';
+    </form>`;
+  let buttons = '';
+  if (player.status === 'active') buttons += control('hide', 'Скрыть');
+  if (player.status === 'hidden' && !player.nickname_review) buttons += control('restore', 'Вернуть');
+  buttons += player.status === 'blocked' ? control('unblock', 'Разблокировать') : control('block', 'Заблокировать');
   return `<tr>
     <td><strong>${escape(player.nickname)}</strong><small>${escape(player.id)}</small></td>
     <td class="numeric">${numbers.format(player.balance)}</td>
     <td class="numeric">${numbers.format(player.total_earned)}</td>
     <td class="numeric">${numbers.format(player.flags)}</td>
+    <td class="numeric">${numbers.format(player.reports)}</td>
     <td>${dates.format(player.last_seen_at)}</td>
-    <td>${escape(statuses[player.status] ?? '—')}</td><td>${button}</td>
+    <td>${escape(statuses[player.nickname_review && player.status === 'active' ? 'hidden' : player.status] ?? '—')}
+      ${player.nickname_review ? '<small>Ник на проверке</small>' : ''}</td>
+    <td><div class="row-actions">${buttons}</div><details><summary>Сменить ник</summary>
+      <form class="rename" method="post" action="/players/${escape(player.id)}/rename${escape(queryString)}">
+        <label>Новый ник <input name="nickname" value="${escape(player.nickname)}" minlength="2" maxlength="24" required></label>
+        <button type="submit">Сохранить</button>
+      </form>
+    </details></td>
   </tr>`;
 }
 
@@ -53,13 +72,14 @@ export function playersPage({ rows, query, number, notice, previous, next, query
       <table>
         <thead><tr>
           <th scope="col">Игрок</th><th scope="col" class="numeric">Баланс</th><th scope="col" class="numeric">Заработано</th>
-          <th scope="col" class="numeric">Отметки за 7 дней</th><th scope="col">Был (UTC)</th><th scope="col">Статус</th><th scope="col">Действие</th>
+          <th scope="col" class="numeric">Отметки за 7 дней</th><th scope="col" class="numeric">Жалобы на ник</th>
+          <th scope="col">Был (UTC)</th><th scope="col">Статус</th><th scope="col">Действие</th>
         </tr></thead>
         <tbody>${rows.map(player => playerRow(player, queryString)).join('')}</tbody>
       </table>
     </div>` : `<p class="empty">${query ? 'Игроки не найдены.' : 'Пока нет игроков.'}</p>`;
   return page(`<header><h1>Управление рейтингом Маси</h1>
-      <form method="post" action="/logout"><button type="submit" class="quiet">Выйти</button></form>
+      <div class="row-actions"><a href="/journal">Журнал</a><form method="post" action="/logout"><button type="submit" class="quiet">Выйти</button></form></div>
     </header>
     <form method="get" action="/" class="search">
       <label for="q">Ник или ID игрока</label>
@@ -73,6 +93,26 @@ export function playersPage({ rows, query, number, notice, previous, next, query
       <span>Страница ${number}</span>
       ${next ? `<a href="${escape(next)}">Дальше</a>` : ''}
     </nav>` : ''}`);
+}
+
+export function journalPage({ rows, query, number, previous, next }) {
+  return page(`<header><h1>Журнал модерации</h1><a href="/">К списку игроков</a></header>
+    <form method="get" action="/journal" class="search">
+      <label for="q">ID игрока</label>
+      <div><input id="q" name="q" type="search" maxlength="36" value="${escape(query)}" autocomplete="off">
+      <button type="submit">Найти</button>${query ? '<a href="/journal">Сбросить</a>' : ''}</div>
+    </form>
+    ${rows.length ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Журнал модерации">
+      <table><thead><tr><th>Время (UTC)</th><th>Игрок</th><th>Действие</th><th>Кто</th></tr></thead>
+      <tbody>${rows.map(row => `<tr><td>${dates.format(row.created_at)}</td>
+        <td>${escape(row.old_nickname)}${row.old_nickname !== row.new_nickname ? ' → ' + escape(row.new_nickname) : ''}
+        <small>${escape(row.player_id)}</small></td>
+        <td>${escape(actions[row.action] ?? row.action)}${row.reason && Object.hasOwn(nicknameMessages, row.reason) ? '<small>' + escape(nicknameMessages[row.reason]) + '</small>' : ''}</td>
+        <td>${escape(actors[row.actor] ?? row.actor)}</td></tr>`).join('')}</tbody></table>
+    </div>` : '<p class="empty">Записей пока нет.</p>'}
+    ${previous || next ? `<nav aria-label="Страницы журнала">
+      ${previous ? `<a href="${escape(previous)}">Назад</a>` : ''}<span>Страница ${number}</span>
+      ${next ? `<a href="${escape(next)}">Дальше</a>` : ''}</nav>` : ''}`);
 }
 
 export const css = `
@@ -94,8 +134,14 @@ button{cursor:pointer;background:#ffda9d;color:#12242e;font-weight:700}
 button:hover{background:#ffedc8}
 .quiet,.restore{background:#182f3a;color:#e3efef}
 .quiet:hover,.restore:hover{background:#274452}
-.hide{background:#2c2426;color:#ffd2bd;border-color:#94675e}
-.hide:hover{background:#462e2b}
+.hide,.block{background:#2c2426;color:#ffd2bd;border-color:#94675e}
+.hide:hover,.block:hover{background:#462e2b}
+.row-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+details{margin-top:5px}
+summary{cursor:pointer;color:#ffd69e}
+.rename{margin-top:6px;display:grid;gap:5px;min-width:9rem}
+.rename input{width:100%;margin-top:3px}
+.rename button{justify-self:start}
 a{color:#ffd69e;text-underline-offset:3px}
 :focus-visible{outline:2px solid #f8c779;outline-offset:3px}
 .login input{display:block;width:100%;margin-bottom:12px}

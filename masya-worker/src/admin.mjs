@@ -1,4 +1,5 @@
-import { page, loginPage, playersPage, css } from './admin-view.mjs';
+import { page, loginPage, playersPage, journalPage, css } from './admin-view.mjs';
+import { moderateNickname } from './nickname.mjs';
 
 const cookieName = '__Host-masya-admin';
 const sessionSeconds = 2 * 60 * 60;
@@ -50,10 +51,10 @@ async function hasSession(request, env) {
   return crypto.subtle.verify('HMAC', await sessionKey(env), fromHex(match[3]), encoder.encode('session:' + match[1] + '.' + match[2]));
 }
 
-async function readKey(request) {
-  if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) return '';
+async function readForm(request) {
+  if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) return new URLSearchParams();
   const reader = request.body?.getReader();
-  if (!reader) return '';
+  if (!reader) return new URLSearchParams();
   const bytes = new Uint8Array(512);
   let length = 0;
   for (;;) {
@@ -61,12 +62,12 @@ async function readKey(request) {
     if (done) break;
     if (length + value.length > bytes.length) {
       await reader.cancel();
-      return '';
+      return new URLSearchParams();
     }
     bytes.set(value, length);
     length += value.length;
   }
-  return new URLSearchParams(new TextDecoder().decode(bytes.subarray(0, length))).get('key')?.trim() ?? '';
+  return new URLSearchParams(new TextDecoder().decode(bytes.subarray(0, length)));
 }
 
 async function login(request, env) {
@@ -74,7 +75,7 @@ async function login(request, env) {
   if (!(await env.LOGIN_LIMIT.limit({ key: ip })).success) {
     return respond(loginPage('Попробуй через минуту.'), 429, undefined, { 'Retry-After': '60' });
   }
-  const supplied = await readKey(request);
+  const supplied = (await readForm(request)).get('key')?.trim() ?? '';
   if (!keyFormat.test(supplied)) return respond(loginPage('Неверный ключ.'), 401);
   const key = await sessionKey(env);
   const expected = await crypto.subtle.sign('HMAC', key, encoder.encode('login:' + env.ADMIN_KEY_HASH));
@@ -92,21 +93,23 @@ function selection(url) {
   };
 }
 
-function listUrl(selected, number = selected.number, notice) {
+function listUrl(selected, number = selected.number, notice, path = '/') {
   const params = new URLSearchParams();
   if (selected.query) params.set('q', selected.query);
   if (number > 1) params.set('page', String(number));
   if (notice) params.set('notice', notice);
-  return params.size ? '/?' + params.toString() : '/';
+  return params.size ? path + '?' + params.toString() : path;
 }
 
 async function listPlayers(env, url) {
   const selected = selection(url);
   const { query, number } = selected;
   const { results } = await env.DB.prepare(`
-    SELECT id, nickname, balance, total_earned, last_seen_at, status,
+    SELECT id, nickname, balance, total_earned, last_seen_at, status, nickname_review,
       (SELECT COUNT(*) FROM suspicious_progress
-       WHERE player_id = players.id AND minute >= ?) AS flags
+       WHERE player_id = players.id AND minute >= ?) AS flags,
+      (SELECT COUNT(*) FROM nickname_reports
+       WHERE player_id = players.id AND nickname_revision = players.nickname_revision) AS reports
     FROM players
     WHERE ? = '' OR instr(lower(nickname), lower(?)) > 0 OR id = ?
     ORDER BY balance DESC, created_at, id
@@ -121,13 +124,45 @@ async function listPlayers(env, url) {
   }));
 }
 
-async function moderate(env, url, id, action) {
-  const status = action === 'hide' ? 'hidden' : 'active';
-  const previous = action === 'hide' ? 'active' : 'hidden';
-  const result = await env.DB.prepare('UPDATE players SET status = ? WHERE id = ? AND status = ?')
-    .bind(status, id, previous).run();
+async function listJournal(env, url) {
   const selected = selection(url);
-  return redirect(listUrl(selected, selected.number, result.meta.changes ? status : 'unchanged'));
+  const { query, number } = selected;
+  const { results } = await env.DB.prepare(`
+    SELECT id, player_id, action, actor, old_nickname, new_nickname, reason, created_at
+    FROM moderation_log WHERE ? = '' OR player_id = ? ORDER BY id DESC LIMIT ? OFFSET ?
+  `).bind(query, query, perPage + 1, (number - 1) * perPage).all();
+  return respond(journalPage({
+    rows: results.slice(0, perPage), query, number,
+    previous: number > 1 ? listUrl(selected, number - 1, null, '/journal') : '',
+    next: results.length > perPage ? listUrl(selected, number + 1, null, '/journal') : '',
+  }));
+}
+
+const moderationActions = {
+  hide: ["UPDATE players SET status = 'hidden' WHERE id = ? AND status = 'active'", 'hidden'],
+  restore: ["UPDATE players SET status = 'active' WHERE id = ? AND status = 'hidden' AND nickname_review IS NULL", 'active'],
+  block: ["UPDATE players SET status = 'blocked' WHERE id = ? AND status <> 'blocked'", 'blocked'],
+  unblock: ["UPDATE players SET status = 'hidden' WHERE id = ? AND status = 'blocked'", 'unblocked'],
+};
+
+async function moderate(request, env, url, id, action) {
+  const selected = selection(url);
+  let result;
+  let success;
+  if (action === 'rename') {
+    const checked = moderateNickname((await readForm(request)).get('nickname'));
+    if (checked.error) return redirect(listUrl(selected, selected.number, checked.error));
+    result = await env.DB.prepare(`
+      UPDATE players SET nickname = ?, nickname_review = NULL, nickname_revision = nickname_revision + 1
+      WHERE id = ? AND (nickname <> ? OR nickname_review IS NOT NULL)
+    `).bind(checked.nickname, id, checked.nickname).run();
+    success = 'renamed';
+  } else {
+    const [sql, message] = moderationActions[action];
+    result = await env.DB.prepare(sql).bind(id).run();
+    success = message;
+  }
+  return redirect(listUrl(selected, selected.number, result.meta.changes ? success : 'unchanged'));
 }
 
 export default {
@@ -148,11 +183,12 @@ export default {
         return authenticated ? await listPlayers(env, url) : respond(loginPage());
       }
       if (!authenticated) return respond(page('<h1>Доступ закрыт</h1><a href="/">Войти</a>'), 403);
+      if (request.method === 'GET' && url.pathname === '/journal') return await listJournal(env, url);
       if (request.method === 'POST' && url.pathname === '/logout') return redirect('/', '');
       const [, resource, id, action, trailing] = url.pathname.split('/');
       if (request.method === 'POST' && resource === 'players' && playerId.test(id ?? '') &&
-          (action === 'hide' || action === 'restore') && trailing === undefined) {
-        return await moderate(env, url, id, action);
+          (action === 'rename' || Object.hasOwn(moderationActions, action)) && trailing === undefined) {
+        return await moderate(request, env, url, id, action);
       }
       return respond(page('<h1>Страница недоступна</h1><a href="/">К списку игроков</a>'), 404);
     } catch (error) {
