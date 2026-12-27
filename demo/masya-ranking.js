@@ -145,7 +145,9 @@
         const batch = await transaction((state, settle, now) => {
           const ranking = state.ranking;
           if (!ranking) return null;
-          if (settle(now) > 0 && now - ranking.lastLocal >= 1000) record(ranking, now, 'p');
+          settle(now);
+          const hasPassiveIncome = MasyaEconomy.goods.some(([id, , , rate]) => rate > 0 && state.levels[id] > 0);
+          if (hasPassiveIncome && now - ranking.lastLocal >= 1000) record(ranking, now, 'p');
           return {
             token: ranking.token,
             base: ranking.version,
@@ -225,10 +227,18 @@
       const canReport = !!(me && profile);
       reportHead.hidden = !canReport;
       let entries = data.players;
-      if (me?.place && me.place <= 100 && !entries.some(entry => entry.id === me.id)) {
-        entries = entries.map(entry => entry.place >= me.place ? { ...entry, place: entry.place + 1 } : entry);
-        entries.push(me);
-        entries = entries.filter(entry => entry.place <= 100).sort((a, b) => a.place - b.place);
+      if (me) {
+        const listed = entries.find(entry => entry.id === me.id);
+        const inTop = me.place !== null && me.place <= 100;
+        if (listed || inTop) {
+          // The authenticated response already includes the latest wallet and place.
+          entries = entries.filter(entry => entry.id !== me.id).map((entry, index) => {
+            const place = index + 1;
+            return { ...entry, place: inTop && place >= me.place ? place + 1 : place };
+          });
+          if (inTop) entries.push(me);
+          entries = entries.filter(entry => entry.place <= 100).sort((a, b) => a.place - b.place);
+        }
       }
       for (const entry of entries) {
         const row = document.createElement('tr');

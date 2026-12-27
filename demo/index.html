@@ -323,7 +323,7 @@ document.addEventListener('error', event => {
     <p role="status" id="wx-ranking-report-status"></p>
     <button type="button" class="wx-ranking-button" id="wx-ranking-retry" hidden>Повторить</button>
     <table id="wx-ranking-table" hidden>
-      <thead><tr><th scope="col">Место</th><th scope="col">Ник</th><th scope="col">Мурчики</th><th id="wx-ranking-report-head" scope="col" aria-label="Жалоба на ник" hidden></th></tr></thead>
+      <thead><tr><th scope="col">Место</th><th scope="col">Ник</th><th scope="col" aria-label="Баланс мурчиков">Баланс</th><th id="wx-ranking-report-head" scope="col" aria-label="Жалоба на ник" hidden></th></tr></thead>
       <tbody></tbody>
     </table>
   </div>
@@ -1252,7 +1252,7 @@ document.addEventListener('visibilitychange',updateMode);
 window.addEventListener('pagehide',()=>{cancelBlink();stopAffectionWait();clearLook();clearTimeout(eyeTimer);eyeTimer=null;pressPointer=null;monitor.classList.remove('wx-cat-eyes-closed')});
 window.addEventListener('pageshow',updateMode);
 updateMode();
-})();</script><script src="masya-ranking-config.js"></script><script src="masya-ranking.js?v=auto-nick-1"></script><script>(()=>{
+})();</script><script src="masya-ranking-config.js"></script><script src="masya-ranking.js?v=wallet-balance-1"></script><script>(()=>{
 'use strict';
 const q=s=>document.querySelector(s),pet=q('#wx-pet'),monitor=q('#wx-monitor'),toggle=q('#wx-shop-toggle'),panel=q('#wx-shop-panel');if(!pet||!monitor||!toggle||!panel)return;
 const KEY='erovuk.cat.clicker.v1';

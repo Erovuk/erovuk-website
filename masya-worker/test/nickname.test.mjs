@@ -115,6 +115,28 @@ test('a guest result is checked on signup, spent once, and survives a lost signu
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM players').get().n, 1);
 });
 
+test('the leaderboard sorts wallets after purchases and includes passive earnings', async t => {
+  const { api, join } = await fixture(t);
+  const saver = await join('Тихий Хвостик');
+  const buyer = await join('Снежный Тигр');
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const sync = (player, base, events) => api('progress/sync', 'POST', { base, events }, player.token);
+
+  await sync(saver, 0, [[now, 'c', 4]]);
+  const start = now;
+  now += 1000;
+  assert.equal((await sync(buyer, 0, [[start, 'c', 20], [now, 'c', 10], [now, 'b', 1, 0]])).version, 3);
+  let board = (await api('leaderboard', 'GET')).players;
+  assert.deepEqual(board.map(row => [row.id, row.balance]), [[saver.id, 4], [buyer.id, 0]]);
+  assert.equal((await api('players/me', 'GET', null, buyer.token)).totalEarned, 30);
+
+  now += 6000;
+  assert.equal((await sync(buyer, 3, [[now, 'p']])).version, 4);
+  board = (await api('leaderboard', 'GET')).players;
+  assert.deepEqual(board.map(row => [row.id, row.balance]), [[buyer.id, 6], [saver.id, 4]]);
+});
+
 test('quarantine keeps balance and progress, blocks publication and clears after a valid rename', async t => {
   const { api, sqlite, join } = await fixture(t);
   const created = await join('Имя кота');
