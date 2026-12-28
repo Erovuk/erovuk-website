@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import worker from '../src/index.mjs';
 
 const url = process.env.MASYA_TEST_API;
 async function api(path, { method = 'GET', token, data, origin = 'http://127.0.0.1:8080' } = {}) {
@@ -47,4 +48,22 @@ test('live Worker and local D1 handle identity, rank, tampering and replays', { 
   for (const row of board.players) assert.deepEqual(Object.keys(row).sort(), ['balance', 'id', 'nickname', 'nicknameRevision', 'place']);
   assert.ok(board.players.every((row, i) => row.place === i + 1 &&
     (!i || row.balance <= board.players[i - 1].balance)));
+});
+
+test('rejects throttled authorization before reading the player database', async () => {
+  const request = new Request('https://api.example.test/api/leaderboard/me', {
+    headers: {
+      Authorization: 'Bearer 11111111-1111-1111-1111-111111111111.' + '0'.repeat(64),
+      'CF-Connecting-IP': '192.0.2.1',
+    },
+  });
+  const env = {
+    ALLOWED_ORIGINS: 'https://example.test',
+    API_LIMIT: { limit: async () => ({ success: true }) },
+    AUTH_IP_LIMIT: { limit: async ({ key }) => ({ success: key !== '192.0.2.1' }) },
+    DB: { prepare: () => assert.fail('A throttled request must not query D1') },
+  };
+  const response = await worker.fetch(request, env, {});
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get('Retry-After'), '5');
 });

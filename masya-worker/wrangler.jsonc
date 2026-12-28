@@ -18,6 +18,7 @@
     { "name": "API_LIMIT", "namespace_id": "101", "simple": { "limit": 180, "period": 60 } },
     { "name": "CREATE_LIMIT", "namespace_id": "102", "simple": { "limit": 8, "period": 60 } },
     { "name": "PLAYER_LIMIT", "namespace_id": "103", "simple": { "limit": 24, "period": 60 } },
+    { "name": "AUTH_IP_LIMIT", "namespace_id": "106", "simple": { "limit": 90, "period": 60 } },
     { "name": "NICKNAME_REPORT_LIMIT", "namespace_id": "104", "simple": { "limit": 12, "period": 60 } },
     { "name": "PREJOIN_LIMIT", "namespace_id": "105", "simple": { "limit": 20, "period": 60 } }
   ],
@@ -40,6 +41,7 @@
         { "name": "API_LIMIT", "namespace_id": "201", "simple": { "limit": 180, "period": 60 } },
         { "name": "CREATE_LIMIT", "namespace_id": "202", "simple": { "limit": 8, "period": 60 } },
         { "name": "PLAYER_LIMIT", "namespace_id": "203", "simple": { "limit": 24, "period": 60 } },
+        { "name": "AUTH_IP_LIMIT", "namespace_id": "206", "simple": { "limit": 90, "period": 60 } },
         { "name": "NICKNAME_REPORT_LIMIT", "namespace_id": "204", "simple": { "limit": 12, "period": 60 } },
         { "name": "PREJOIN_LIMIT", "namespace_id": "205", "simple": { "limit": 20, "period": 60 } }
       ]

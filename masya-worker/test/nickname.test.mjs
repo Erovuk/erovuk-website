@@ -58,7 +58,7 @@ async function fixture(t) {
   const limiter = { limit: async () => ({ success: true }) };
   const env = {
     ALLOWED_ORIGINS: 'https://example.test', API_LIMIT: limiter, CREATE_LIMIT: limiter,
-    PLAYER_LIMIT: limiter, NICKNAME_REPORT_LIMIT: limiter, PREJOIN_LIMIT: limiter,
+    PLAYER_LIMIT: limiter, AUTH_IP_LIMIT: limiter, NICKNAME_REPORT_LIMIT: limiter, PREJOIN_LIMIT: limiter,
     PREJOIN_SIGNING_KEY: '7'.repeat(64),
     DB: { prepare(sql) {
       const statement = sqlite.prepare(sql);

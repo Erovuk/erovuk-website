@@ -126,10 +126,11 @@ async function limit(binding, key) {
   if (!(await binding.limit({ key })).success) throw new HttpError(429, 'rate_limit');
 }
 
-async function authorize(request, env) {
+async function authorize(request, env, ip) {
   // D1 matches both the public id and the digest of the random bearer secret.
   const match = tokenPattern.exec((request.headers.get('Authorization') ?? '').replace(/^Bearer /i, ''));
   if (!match || !/^Bearer /i.test(request.headers.get('Authorization'))) throw new HttpError(401, 'token');
+  await limit(env.AUTH_IP_LIMIT, ip);
   const player = await env.DB.prepare('SELECT ' + privateFields + ' FROM players WHERE id = ? AND token_hash = ? AND deleted_at IS NULL')
     .bind(match[1], await tokenHash(match[2])).first();
   if (!player) throw new HttpError(401, 'token');
@@ -303,22 +304,22 @@ async function route(request, env, context) {
       return response;
     }
     case 'GET /api/players/me': {
-      const player = await authorize(request, env);
+      const player = await authorize(request, env, ip);
       await markSeen(env.DB, player, now);
       return json(view(player));
     }
     case 'PATCH /api/players/me':
-      return rename(request, env.DB, await authorize(request, env), now);
+      return rename(request, env.DB, await authorize(request, env, ip), now);
     case 'POST /api/nickname-reports':
       await limit(env.NICKNAME_REPORT_LIMIT, ip);
-      return reportNickname(request, env.DB, await authorize(request, env), now);
+      return reportNickname(request, env.DB, await authorize(request, env, ip), now);
     case 'GET /api/leaderboard/me': {
-      const player = await authorize(request, env);
+      const player = await authorize(request, env, ip);
       await markSeen(env.DB, player, now);
       return json({ ...view(player), place: await rank(env.DB, player) });
     }
     case 'POST /api/progress/sync':
-      return synchronize(request, env, await authorize(request, env), now, context);
+      return synchronize(request, env, await authorize(request, env, ip), now, context);
     default:
       throw new HttpError(404, 'not_found');
   }

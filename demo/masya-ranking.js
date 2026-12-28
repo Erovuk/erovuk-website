@@ -95,9 +95,17 @@
     const reports = new Set();
     let refreshTask;
     let leaderboardTask;
+    let lastLeaderboard;
+    let leaderboardRetryAt = 0;
 
     function loadLeaderboard() {
-      leaderboardTask ??= request('leaderboard').finally(() => { leaderboardTask = null; });
+      leaderboardTask ??= request('leaderboard').then(board => {
+        lastLeaderboard = board;
+        return board;
+      }).catch(error => {
+        if (error.status === 429 || error.status === 503) leaderboardRetryAt = Date.now() + 30_000;
+        throw error;
+      }).finally(() => { leaderboardTask = null; });
       return leaderboardTask;
     }
 
@@ -105,7 +113,9 @@
 
     async function showLeader() {
       if (document.hidden || !navigator.onLine) return;
-      const board = await loadLeaderboard().catch(() => null);
+      const board = dialog.open || Date.now() < leaderboardRetryAt
+        ? lastLeaderboard
+        : await loadLeaderboard().catch(() => lastLeaderboard);
       if (document.hidden) return;
       const leader = board?.players?.[0];
       if (!leader) {
@@ -339,7 +349,7 @@
     }
 
     function refresh() {
-      if (refreshTask) return refreshTask;
+      if (refreshTask || Date.now() < leaderboardRetryAt) return refreshTask;
       if (!api) {
         status.textContent = 'Рейтинг недоступен.';
         form.hidden = true;
