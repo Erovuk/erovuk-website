@@ -94,6 +94,35 @@
     const retry = find('retry');
     const reports = new Set();
     let refreshTask;
+    let leaderboardTask;
+
+    function loadLeaderboard() {
+      leaderboardTask ??= request('leaderboard').finally(() => { leaderboardTask = null; });
+      return leaderboardTask;
+    }
+
+    const ticker = document.querySelector('#wx-ranking-leader');
+
+    async function showLeader() {
+      if (document.hidden || !navigator.onLine) return;
+      const board = await loadLeaderboard().catch(() => null);
+      if (document.hidden) return;
+      const leader = board?.players?.[0];
+      if (!leader) {
+        ticker.replaceChildren();
+        ticker.removeAttribute('title');
+        return;
+      }
+      const line = document.createElement('span');
+      line.textContent = 'Топ-1 · ' + leader.nickname + ' · ' + format.format(leader.balance) + ' мурчиков';
+      ticker.title = line.textContent;
+      ticker.replaceChildren(line);
+    }
+
+    if (ticker && api) {
+      showLeader();
+      setInterval(showLeader, 20_000);
+    }
     let timer;
     let syncWarning = '';
     let skipHistory = false;
@@ -335,7 +364,7 @@
         }
         const profile = readRanking();
         const [publicResult, ownResult] = await Promise.allSettled([
-          request('leaderboard'),
+          loadLeaderboard(),
           profile ? request('leaderboard/me', { token: profile.token }) : null,
         ]);
         if (publicResult.status === 'rejected') throw publicResult.reason;

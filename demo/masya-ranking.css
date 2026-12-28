@@ -32,3 +32,32 @@ html[data-wx-motion="off"] .wx-ranking[open]{animation:none}
 .wx-ranking-medal-3{color:#eca877}
 .wx-ranking tr.wx-ranking-self{background:#243c45;box-shadow:inset 3px 0 #ffcb90;font-weight:700}
 .wx-ranking tr.wx-ranking-self td:nth-child(2)::after{content:" (ты)";color:#ffcb90}
+
+.wx-mon-row > strong { flex: none; white-space: nowrap; }
+.wx-ranking-leader {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 1.25em;
+  overflow: hidden;
+  color: #eddfbd;
+  text-transform: none;
+}
+.wx-ranking-leader > span {
+  position: absolute;
+  white-space: nowrap;
+  animation: wx-ranking-leader-pass 12s linear both;
+}
+@keyframes wx-ranking-leader-pass {
+  from { left: 100%; transform: translateX(0); }
+  to { left: 0; transform: translateX(-100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wx-ranking-leader > span {
+    position: static;
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    animation: none;
+  }
+}
