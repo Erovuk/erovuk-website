@@ -5,14 +5,14 @@
   "workers_dev": true,
   "preview_urls": false,
   "vars": {
+    "CF_ANALYTICS_ACCOUNT_ID": "60327a2c4410eb625ce4a5fef371b3d8",
     "ADMIN_ORIGIN": "https://masya-leaderboard-admin.masya-worker.workers.dev"
   },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "masya-leaderboard",
-      "database_id": "2a19dad9-ce05-4a53-96a0-3bd7266ead5f",
-      "preview_database_id": "00000000-0000-0000-0000-000000000000"
+      "database_id": "2a19dad9-ce05-4a53-96a0-3bd7266ead5f"
     }
   ],
   "ratelimits": [

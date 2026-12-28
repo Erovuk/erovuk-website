@@ -92,7 +92,19 @@ export function confirmProfileAction(action, player, path, back) {
     </form>`);
 }
 
-export function playersPage({ rows, query, number, notice, previous, next, queryString, archived, path }) {
+function workersUsage(usage) {
+  if (!usage) return '';
+  const label = '<h2>Запросы Cloudflare за сегодня</h2>';
+  if (usage.status === 'unconfigured') return '<section>' + label + '<p>Доступ к аналитике ещё не настроен.</p></section>';
+  if (usage.status !== 'ok') return '<section>' + label + '<p>Не удалось загрузить статистику Cloudflare.</p></section>';
+  const format = new Intl.NumberFormat('ru-RU');
+  const utc = new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', dateStyle: 'short', timeStyle: 'medium' });
+  return '<section>' + label
+    + '<p>Использовано ≈ <strong>' + format.format(usage.used) + '</strong> · Осталось ≈ <strong>' + format.format(usage.remaining) + '</strong></p>'
+    + '<p>Обновлено <time datetime="' + escape(usage.updatedAt) + '">' + escape(utc.format(new Date(usage.updatedAt))) + ' UTC</time>. Весь аккаунт, лимит Workers Free.</p></section>';
+}
+
+export function playersPage({ rows, query, number, notice, previous, next, queryString, archived, path, usage }) {
   const message = Object.hasOwn(feedback, notice) ? feedback[notice] : '';
   const table = rows.length ? `
     <div class="table-wrap" tabindex="0" role="region" aria-label="Список игроков">
@@ -110,6 +122,7 @@ export function playersPage({ rows, query, number, notice, previous, next, query
         ${archived ? '<a href="/">К списку игроков</a>' : '<a href="/archive">Удалённые карточки</a>'}
         <a href="/journal">Журнал</a><form method="post" action="/logout"><button type="submit" class="quiet">Выйти</button></form></div>
     </header>
+    ${workersUsage(usage)}
     <form method="get" action="${escape(path)}" class="search">
       <label for="q">Ник или ID игрока</label>
       <div><input id="q" name="q" type="search" maxlength="64" value="${escape(query)}" autocomplete="off">

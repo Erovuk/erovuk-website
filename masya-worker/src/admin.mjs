@@ -1,6 +1,7 @@
 import { page, loginPage, playersPage, journalPage, confirmProfileAction, css } from './admin-view.mjs';
 import { moderateNickname } from './nickname.mjs';
 import { initialState } from './progress.mjs';
+import { readWorkersUsage } from './admin-usage.mjs';
 
 const cookieName = '__Host-masya-admin';
 const sessionSeconds = 2 * 60 * 60;
@@ -118,6 +119,7 @@ async function listPlayers(env, url, archived = false) {
   const selected = selection(url);
   const { query, number } = selected;
   const path = archived ? '/archive' : '/';
+  const usageTask = archived ? null : readWorkersUsage(env);
   const { results } = await env.DB.prepare(`
     SELECT id, nickname, balance, total_earned, last_seen_at, status, nickname_review, deleted_at,
       (SELECT COUNT(*) FROM suspicious_progress
@@ -131,7 +133,7 @@ async function listPlayers(env, url, archived = false) {
   `).bind(Math.floor(Date.now() / 60000) - 7 * 24 * 60, query, query, query.toLowerCase(), perPage + 1, (number - 1) * perPage).all();
 
   return respond(playersPage({
-    rows: results.slice(0, perPage), query, number, notice: url.searchParams.get('notice'), archived, path,
+    rows: results.slice(0, perPage), query, number, notice: url.searchParams.get('notice'), archived, path, usage: await usageTask,
     previous: number > 1 ? listUrl(selected, number - 1, null, path) : '',
     next: results.length > perPage ? listUrl(selected, number + 1, null, path) : '',
     queryString: listUrl(selected).slice(1),
