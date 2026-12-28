@@ -534,7 +534,7 @@
     }, 30_000);
     setInterval(() => {
       if (dialog.open && !document.hidden) refresh();
-    }, 45_000);
+    }, 10_000);
 
     prepare();
     autoEnroll();
